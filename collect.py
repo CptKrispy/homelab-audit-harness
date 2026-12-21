@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 from audit import scan, secretscan, sources
+from audit.progress import ticking
 from audit.record import Run, sha256
 
 HERE = Path(__file__).resolve().parent
@@ -61,7 +62,8 @@ def record_vantage(run, inventory):
 def attempt(run, source, target, action, *args):
     """Run one source. If it breaks, record that and carry on with the others."""
     try:
-        return action(run, *args)
+        with ticking(target):
+            return action(run, *args)
     except Exception as problem:  # a broken source must show up in the manifest
         run.add(source, target, action.__name__, None, ok=False,
                 error=f"{type(problem).__name__}: {problem}")
@@ -88,7 +90,10 @@ def collect(inventory, only=SOURCES, do_scan=False, name=None):
 
     if "hosts" in only:
         for host in inventory.get("linux_hosts", []):
-            print(f"host: {host['name']}")
+            print(f"host: {host['name']} (a few minutes, most of it Lynis)")
+            if host["method"] == "sudo":
+                # Ask now, so the prompt is not mixed up with the progress line.
+                subprocess.run(["sudo", "-v"])
             attempt(run, "host", host["name"], sources.linux_host, host)
     arp_rows = []
     if "opnsense" in only and "opnsense" in inventory:
@@ -117,7 +122,11 @@ def main():
 
     with open(Path(options.inventory).expanduser(), "rb") as handle:
         inventory = tomllib.load(handle)
-    run, status = collect(inventory, options.only or SOURCES, options.scan)
+    try:
+        run, status = collect(inventory, options.only or SOURCES, options.scan)
+    except KeyboardInterrupt:
+        print("\nstopped. The unfinished folder ends in .partial and can be deleted.")
+        return 130
 
     print(f"\n{status}: {run.folder}")
     for item in run.manifest["items"]:

@@ -15,6 +15,7 @@ from audit.record import now, safe_name, sha256
 COLLECTOR = Path(__file__).resolve().parent.parent / "collectors" / "linux.sh"
 MAX_FILE = 50 * 1024 * 1024
 TAILSCALE = "api.tailscale.com"
+LOG_ROWS = 9999  # newest firewall log lines per watched device; OPNsense's own maximum
 
 # Commands whose non-zero exit is an answer, not a failure.
 OK_EXITS = {"updates-pacman": {0, 1}}  # pacman -Qu exits 1 when nothing is pending
@@ -48,15 +49,15 @@ def linux_host(run, host):
                 "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                 "-o", "StrictHostKeyChecking=yes", f"{host['user']}@{host['address']}"]
     elif host["method"] == "sudo":
-        argv = ["sudo", "sh", str(COLLECTOR)]  # this machine; sudo asks for the password
+        # This machine. collect.py has already asked for the password; -n never prompts.
+        argv = ["sudo", "-n", "sh", str(COLLECTOR)]
     else:
         raise ValueError(f"unknown method {host['method']!r}")
 
     started = now()
-    done = subprocess.run(argv, stdout=subprocess.PIPE, timeout=1800,
-                          stderr=None if host["method"] == "sudo" else subprocess.PIPE)
+    done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=1800)
     if done.returncode != 0:
-        detail = (done.stderr or b"").decode("utf-8", "replace").strip()[-300:]
+        detail = done.stderr.decode("utf-8", "replace").strip()[-300:]
         run.add("host", name, shlex.join(argv), done.returncode, started=started, error=detail)
         return
     files = read_collector_tar(done.stdout)
@@ -137,15 +138,18 @@ def opnsense(run, config):
     """Read the firewall's state. Returns the ARP rows, which feed the scan targets."""
     key, secret = read_credentials(config["credentials"])
     login = base64.b64encode(f"{key}:{secret}".encode()).decode()
-    headers = {"Authorization": f"Basic {login}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Basic {login}"}
     options = {"address": config["address"],
                "ca_file": str(Path(config["ca_file"]).expanduser())}
     # rowCount -1 asks for every row instead of the first page.
     everything = json.dumps({"current": 1, "rowCount": -1})
 
     def call(method, path, save_as, body=None):
+        # OPNsense answers 400 to a request that announces JSON but has no body.
+        extra = {"Content-Type": "application/json"} if body else {}
         return api_item(run, "opnsense", config["name"], method, config["tls_name"],
-                        f"/api/{path}", headers, f"firewall/{save_as}.json", body, **options)
+                        f"/api/{path}", headers | extra, f"firewall/{save_as}.json", body,
+                        **options)
 
     call("POST", "firewall/alias/search_item", "aliases", everything)
     call("GET", "diagnostics/firewall/pf_statistics/rules", "rules")
@@ -155,8 +159,15 @@ def opnsense(run, config):
 
     # The log is far too busy to take whole, so ask only about the devices being watched.
     for address in watched_addresses(rows, config):
-        call("POST", "diagnostics/log/core/filter", f"log-{safe_name(address)}",
-             json.dumps({"current": 1, "rowCount": 2000, "searchPhrase": address}))
+        # The search matches substrings and log lines are comma-separated, so the commas
+        # stop 192.0.2.1 from also matching 192.0.2.10.
+        log = call("POST", "diagnostics/log/core/filter", f"log-{safe_name(address)}",
+                   json.dumps({"current": 1, "rowCount": LOG_ROWS,
+                               "searchPhrase": f",{address},"}))
+        if log:
+            # "Not in the log" means less when older lines were cut off, so record it.
+            answer = json.loads(log)
+            run.manifest["items"][-1]["truncated"] = answer["total"] > len(answer["rows"])
     return rows
 
 

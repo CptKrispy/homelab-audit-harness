@@ -90,8 +90,12 @@ class EndToEnd(Temp):
 
     def fake_https(self, method, name, path, headers, body=None, **options):
         self.requests.append((method, path, body))
+        if "Content-Type" in headers and not body:
+            return 400, b'{"message": "Invalid JSON syntax"}'  # as the real firewall does
         if path.endswith("/oauth/token"):
             return 200, json.dumps({"access_token": "short-lived-token-value"}).encode()
+        if "log/core" in path:  # the camera has one more line than was returned
+            return 200, json.dumps({"rows": [{}], "total": 2 if "203.0" in body else 1}).encode()
         return 200, json.dumps({"rows": ARP}).encode()
 
     def collect(self, **options):
@@ -129,7 +133,14 @@ class EndToEnd(Temp):
     def test_log_is_fetched_only_for_watched_devices(self):
         self.collect()
         phrases = [json.loads(b)["searchPhrase"] for _, p, b in self.requests if "log/core" in p]
-        self.assertEqual(phrases, ["192.0.2.30", "203.0.113.5"])
+        self.assertEqual(phrases, [",192.0.2.30,", ",203.0.113.5,"])
+
+    def test_a_cut_off_log_is_marked(self):
+        _, manifest, _ = self.collect()
+        marks = {i["files"][0]["file"]: i["truncated"] for i in manifest["items"]
+                 if "truncated" in i}
+        self.assertEqual(marks, {"firewall/log-192.0.2.30.json": False,
+                                 "firewall/log-203.0.113.5.json": True})
 
     def test_no_credential_is_written(self):
         folder, _, _ = self.collect()
@@ -155,6 +166,20 @@ class EndToEnd(Temp):
         folder, manifest, status = self.collect()
         self.assertEqual(status, "incomplete")
         self.assertTrue((folder / "firewall/arp.json").exists())
+
+
+    def test_sudo_is_asked_first_and_then_never_prompts(self):
+        self.inventory["linux_hosts"] = [{"name": "laptop", "method": "sudo"}]
+        self.collect()
+        sudo = [c for c in self.calls if c[0] == "sudo"]
+        self.assertEqual(sudo, [["sudo", "-v"], ["sudo", "-n", "sh", str(sources.COLLECTOR)]])
+
+    def test_ctrl_c_stops_cleanly(self):
+        example = str(REPO / "examples/inventory.example.toml")
+        with mock.patch("collect.collect", side_effect=KeyboardInterrupt), \
+                mock.patch("sys.argv", ["collect.py", "--inventory", example]), \
+                mock.patch("builtins.print"):
+            self.assertEqual(collect.main(), 130)
 
 
 class Pieces(Temp):
