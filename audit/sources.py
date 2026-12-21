@@ -1,0 +1,195 @@
+"""Read-only sources: Linux hosts, the OPNsense API and the Tailscale API."""
+import base64
+import http.client
+import io
+import json
+import shlex
+import ssl
+import subprocess
+import tarfile
+from pathlib import Path
+from urllib.parse import urlencode
+
+from audit.record import now, safe_name, sha256
+
+COLLECTOR = Path(__file__).resolve().parent.parent / "collectors" / "linux.sh"
+MAX_FILE = 50 * 1024 * 1024
+TAILSCALE = "api.tailscale.com"
+
+# Commands whose non-zero exit is an answer, not a failure.
+OK_EXITS = {"updates-pacman": {0, 1}}  # pacman -Qu exits 1 when nothing is pending
+
+
+# --- Linux hosts ------------------------------------------------------------------------
+
+def read_collector_tar(data):
+    """Return {name: bytes} from a collector's tar stream.
+
+    The remote host could be compromised, so its tar is only read in memory: plain files
+    at the top level, nothing else, and nothing is ever extracted to a path it chose.
+    """
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        for member in tar:
+            name = member.name.removeprefix("./")
+            if member.isdir() and name in ("", "."):
+                continue
+            if not member.isfile() or safe_name(name) != name or member.size > MAX_FILE:
+                raise ValueError(f"unexpected entry in collector output: {name!r}")
+            files[name] = tar.extractfile(member).read()
+    return files
+
+
+def linux_host(run, host):
+    name = host["name"]
+    if host["method"] == "ssh":
+        # The key is locked to the collector on the far side, so no command is sent.
+        argv = ["ssh", "-T", "-i", str(Path(host["key"]).expanduser()),
+                "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                "-o", "StrictHostKeyChecking=yes", f"{host['user']}@{host['address']}"]
+    elif host["method"] == "sudo":
+        argv = ["sudo", "sh", str(COLLECTOR)]  # this machine; sudo asks for the password
+    else:
+        raise ValueError(f"unknown method {host['method']!r}")
+
+    started = now()
+    done = subprocess.run(argv, stdout=subprocess.PIPE, timeout=1800,
+                          stderr=None if host["method"] == "sudo" else subprocess.PIPE)
+    if done.returncode != 0:
+        detail = (done.stderr or b"").decode("utf-8", "replace").strip()[-300:]
+        run.add("host", name, shlex.join(argv), done.returncode, started=started, error=detail)
+        return
+    files = read_collector_tar(done.stdout)
+    index = files.pop("index.tsv").decode("utf-8", "replace").splitlines()[1:]
+    folder = f"hosts/{safe_name(name)}"
+    run.add("host", name, shlex.join(argv), 0, started=started)
+    for line in index:
+        item, code, begin, end, command = line.split("\t", 4)
+        # An item owns NAME.out and NAME.err, plus extras such as lynis-report.dat.
+        mine = [f for f in files if f in (f"{item}.out", f"{item}.err")
+                or (item == "lynis" and f in ("lynis.log", "lynis-report.dat"))]
+        saved = [run.save(f"{folder}/{f}", data) for f in mine if (data := files.pop(f))]
+        run.add("host", name, command, int(code), saved, begin, end,
+                ok=int(code) in OK_EXITS.get(item, {0}))
+        if item == "collector-sha256":
+            check_collector(run, name, saved, folder)
+    if files:
+        run.add("host", name, "files not listed in the collector's index", 1,
+                [run.save(f"{folder}/{f}", data) for f, data in files.items()])
+
+
+def check_collector(run, name, saved, folder):
+    """Compare the script that ran on the host with the reviewed copy in this repo.
+
+    This catches drift and forgotten updates. It cannot catch a host whose root is
+    hostile, because that host reports its own hash.
+    """
+    expected = sha256(COLLECTOR.read_bytes())
+    text = (run.folder / saved[0]["file"]).read_text() if saved else ""
+    seen = text.split()[0] if text.split() else None
+    run.manifest.setdefault("collectors", {})[name] = {
+        "sha256": seen, "expected": expected, "match": seen == expected}
+
+
+# --- HTTPS APIs -------------------------------------------------------------------------
+
+def https(method, name, path, headers, body=None, address=None, ca_file=None, timeout=60):
+    """One request; returns (status, body). Redirects are never followed, so credentials
+    only ever go to the server named here. ca_file pins a self-signed certificate."""
+    context = ssl.create_default_context(cafile=ca_file)
+    connection = http.client.HTTPSConnection(name, timeout=timeout, context=context)
+    if address:
+        # Connect to a fixed address but still verify the certificate against the name.
+        connect = connection._create_connection
+        connection._create_connection = lambda where, *rest: connect((address, where[1]), *rest)
+    try:
+        connection.request(method, path, body, headers)
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def api_item(run, source, target, method, url_name, path, headers, save_as, body=None, **options):
+    """Make one API call and record it. The manifest gets the URL, never the headers."""
+    started, status, data, error = now(), None, b"", None
+    try:
+        status, data = https(method, url_name, path, headers, body, **options)
+    except (OSError, http.client.HTTPException) as problem:
+        error = f"{type(problem).__name__}: {problem}"
+    command = f"{method} https://{url_name}{path}" + (f" {body}" if body else "")
+    files = [run.save(save_as, data)] if data else []
+    run.add(source, target, command, status, files, started, error=error, ok=status == 200)
+    return data if status == 200 else None
+
+
+def read_credentials(path):
+    """Two values, either bare lines or name=value lines, in the order id, secret."""
+    lines = [line.strip() for line in Path(path).expanduser().read_text().splitlines()]
+    values = [line.split("=", 1)[1] if line.startswith(("key=", "secret=")) else line
+              for line in lines if line]
+    if len(values) != 2:
+        raise ValueError(f"{path}: expected two lines, the id and the secret")
+    return values
+
+
+def opnsense(run, config):
+    """Read the firewall's state. Returns the ARP rows, which feed the scan targets."""
+    key, secret = read_credentials(config["credentials"])
+    login = base64.b64encode(f"{key}:{secret}".encode()).decode()
+    headers = {"Authorization": f"Basic {login}", "Content-Type": "application/json"}
+    options = {"address": config["address"],
+               "ca_file": str(Path(config["ca_file"]).expanduser())}
+    # rowCount -1 asks for every row instead of the first page.
+    everything = json.dumps({"current": 1, "rowCount": -1})
+
+    def call(method, path, save_as, body=None):
+        return api_item(run, "opnsense", config["name"], method, config["tls_name"],
+                        f"/api/{path}", headers, f"firewall/{save_as}.json", body, **options)
+
+    call("POST", "firewall/alias/search_item", "aliases", everything)
+    call("GET", "diagnostics/firewall/pf_statistics/rules", "rules")
+    call("POST", "diagnostics/firewall/query_pf_top", "sessions", everything)
+    arp = call("POST", "diagnostics/interface/search_arp", "arp", everything)
+    rows = json.loads(arp)["rows"] if arp else []
+
+    # The log is far too busy to take whole, so ask only about the devices being watched.
+    for address in watched_addresses(rows, config):
+        call("POST", "diagnostics/log/core/filter", f"log-{safe_name(address)}",
+             json.dumps({"current": 1, "rowCount": 2000, "searchPhrase": address}))
+    return rows
+
+
+def watched_addresses(arp_rows, config):
+    from audit.scan import parse_ip, parse_networks
+    networks = parse_networks(config.get("watch_subnets", []))
+    names = {name.lower() for name in config.get("watch_names", [])}
+    found = set()
+    for row in arp_rows:
+        address = parse_ip(row.get("ip"))
+        short_name = str(row.get("hostname") or "").split(".")[0].lower()
+        if address and (any(address in net for net in networks) or short_name in names):
+            found.add(str(address))
+    return sorted(found)
+
+
+def tailscale(run, config):
+    client_id, secret = read_credentials(config["credentials"])
+    started = now()
+    try:
+        status, data = https("POST", TAILSCALE, "/api/v2/oauth/token",
+                             {"Content-Type": "application/x-www-form-urlencoded"},
+                             urlencode({"client_id": client_id, "client_secret": secret}))
+        error = None
+    except (OSError, http.client.HTTPException) as problem:
+        status, data, error = None, b"", f"{type(problem).__name__}: {problem}"
+    # The reply is itself a credential: record that the call happened, never its body.
+    run.add("tailscale", "tailnet", f"POST https://{TAILSCALE}/api/v2/oauth/token", status,
+            started=started, error=error, ok=status == 200)
+    if status != 200:
+        return
+    headers = {"Authorization": f"Bearer {json.loads(data)['access_token']}",
+               "Accept": "application/json"}
+    for path, save_as in (("tailnet/-/acl", "policy"), ("tailnet/-/devices?fields=all", "devices")):
+        api_item(run, "tailscale", "tailnet", "GET", TAILSCALE, f"/api/v2/{path}", headers,
+                 f"tailscale/{save_as}.json")

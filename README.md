@@ -1,0 +1,60 @@
+# homelab-audit-harness
+
+Read-only evidence collection for a small home network: Linux hosts, an OPNsense firewall,
+a Tailscale tailnet and, on request, the devices on each subnet. Each run produces a dated
+folder of raw output and a manifest that accounts for every file in it. Judging what the
+evidence means is a separate job, done later by a person or a language model.
+
+Status: collection works against synthetic data. Comparing runs, checking them against an
+expected state, and validating reports are planned.
+
+## How "read-only" is enforced
+
+- **Linux hosts:** a dedicated account whose SSH key can run one root-owned script,
+  `collectors/linux.sh`, and nothing else. Sudo allows that script with no arguments. The
+  script does run as root, so the guarantee rests on reviewing it. Its hash is compared with
+  this repo's copy on every run.
+- **OPNsense:** an API user with a few viewing privileges plus "Deny config write". The
+  config export is never requested, because it is full of keys and password hashes.
+- **Tailscale:** an OAuth client with read scopes only.
+- **Scanning** happens only with `--scan`, without root, against devices the firewall already
+  knows about and only inside the configured subnets. Fragile devices get a slow, light scan.
+
+## Use
+
+Needs Python 3.11 or newer (standard library only), plus nmap, ssh-audit and testssl.sh for
+`--scan`. Copy `examples/inventory.example.toml` to `~/.config/homelab-audit/inventory.toml`
+and edit it there.
+
+    python3 collect.py                    # hosts, firewall, tailnet
+    python3 collect.py --scan             # the same, plus the network scan
+    python3 collect.py --only tailscale   # one source
+
+| Exit | Folder | Meaning |
+|---|---|---|
+| 0 | `TIMESTAMP` | complete |
+| 1 | `TIMESTAMP` | incomplete: the manifest says what failed |
+| 3 | `QUARANTINED-TIMESTAMP` | something looks like a secret; do not share it |
+| | `TIMESTAMP.partial` | interrupted |
+
+## Untrusted input
+
+Hostnames, banners and page titles are chosen by whatever is plugged in. They are stored
+exactly as received, never passed to a shell, and an address must parse as an IP address
+before it can become a command argument. Anything that reads a run should treat its contents
+as data, never as instructions.
+
+## Keeping real data out of this repo
+
+Run output, inventory and credentials live outside the repo. As a backstop, git hooks refuse
+any IP, MAC or email address not reserved for documentation, and any name on a private
+denylist. They check staged files, commit messages, author details and, before a push, every
+commit about to be published. Turn them on in each clone, and create the denylist (without
+one, every commit is refused):
+
+    git config core.hooksPath hooks
+    $EDITOR ~/.config/homelab-audit/denylist
+
+## Tests
+
+    python3 -m unittest

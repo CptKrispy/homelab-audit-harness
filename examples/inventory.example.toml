@@ -1,0 +1,30 @@
+# Copy to ~/.config/homelab-audit/inventory.toml and edit it there, never in this repo.
+runs = "~/.local/share/homelab-audit/runs"
+
+[[linux_hosts]]
+name = "laptop"
+method = "sudo"        # this machine; sudo asks for your password
+
+[[linux_hosts]]
+name = "server"
+method = "ssh"         # the key may run only collectors/linux.sh (forced command)
+address = "192.0.2.20"
+user = "auditor"
+key = "~/.config/homelab-audit/ssh/auditor_ed25519"
+
+[opnsense]
+name = "firewall"
+address = "192.0.2.1"
+tls_name = "firewall.example.com"
+ca_file = "~/.config/homelab-audit/firewall-cert.pem"
+credentials = "~/.config/homelab-audit/opnsense-api.txt"
+watch_subnets = ["203.0.113.0/24"]   # fetch firewall log lines for these devices
+watch_names = ["old-laptop"]
+
+[tailscale]
+credentials = "~/.config/homelab-audit/tailscale-oauth.txt"
+
+[scan]                               # used only with --scan
+subnets = ["192.0.2.0/24", "203.0.113.0/24"]
+gentle_subnets = ["203.0.113.0/24"]  # cheap cameras: slow and light
+extra = ["192.0.2.1"]                # devices that may be missing from the ARP table
