@@ -226,6 +226,8 @@ def check_firewall(folder, config, report):
     watched = parse_networks(config.get("opnsense", {}).get("watch_subnets", []))
     allowed = {parse_ip(a) for a in config.get("expect", {}).get("camera_allowed", [])}
     names = tailnet_names(folder.json("tailscale/devices.json", {}).get("devices", []))
+    # Names the owner assigned win over names a device claims for itself.
+    assigned = {mac.lower(): name for mac, name in config.get("devices", {}).items()}
     interfaces = set()
     for row in folder.rows("firewall/arp.json"):
         address = parse_ip(row.get("ip"))
@@ -233,7 +235,7 @@ def check_firewall(folder, config, report):
             continue
         if any(address in net for net in watched):
             interfaces.add(row["intf"])
-        name = row.get("hostname") or names.get(str(address), "")
+        name = assigned.get(row["mac"].lower()) or row.get("hostname") or names.get(str(address), "")
         maker = row.get("manufacturer") or (
             "random address, likely a phone" if is_random_mac(row["mac"]) else "unknown maker")
         report.note("devices", row["mac"], f"{address} {shorten(name, 40)} ({shorten(maker, 40)})",

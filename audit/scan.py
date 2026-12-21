@@ -24,11 +24,13 @@ def parse_networks(texts):
 
 def choose_targets(arp_rows, config):
     """Return (normal, gentle) address lists: devices the firewall knows, plus fixed
-    extras, and only inside the configured subnets."""
+    extras, and only inside the configured subnets. Devices in skip_macs are left alone."""
     subnets = parse_networks(config["subnets"])
     gentle_nets = parse_networks(config.get("gentle_subnets", []))
     addresses = {parse_ip(row.get("ip")) for row in arp_rows if not row.get("expired")}
     addresses |= {parse_ip(text) for text in config.get("extra", [])}
+    skip = {mac.lower() for mac in config.get("skip_macs", [])}
+    addresses -= {parse_ip(row.get("ip")) for row in arp_rows if row.get("mac", "").lower() in skip}
     in_scope = sorted(a for a in addresses if a and any(a in net for net in subnets))
     gentle = [str(a) for a in in_scope if any(a in net for net in gentle_nets)]
     return [str(a) for a in in_scope if str(a) not in gentle], gentle

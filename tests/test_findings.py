@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import findings
+from audit.scan import choose_targets
 
 CONFIG = {"opnsense": {"watch_subnets": ["203.0.113.0/24"]},
           "expect": {"camera_allowed": ["192.0.2.20"]}}
@@ -116,6 +117,21 @@ class Findings(unittest.TestCase):
         self.assertTrue(next(f for f in result["findings"] if f["id"] == "cameras/no-block")["new"])
         self.assertEqual(result["changes"]["devices"]["probably_same_device_new_mac"],
                          {"00:00:5E:00:53:02": "phone, was 00:00:5E:00:53:01"})
+
+    def test_an_assigned_name_beats_a_claimed_one(self):
+        folder = self.run_folder(arp=[{"intf": "igc1", "intf_description": "LAN", "ip": "192.0.2.30",
+                                       "mac": "00:00:5e:00:53:01", "hostname": "claimed",
+                                       "manufacturer": "Maker"}])
+        config = CONFIG | {"devices": {"00:00:5E:00:53:01": "tablet"}}
+        self.assertEqual(findings.analyse(folder, config).inventory["devices"]["00:00:5e:00:53:01"],
+                         "192.0.2.30 tablet (Maker)")
+
+    def test_a_skipped_device_is_never_a_scan_target(self):
+        rows = [{"ip": "192.0.2.30", "mac": "00:00:5e:00:53:01"},
+                {"ip": "192.0.2.31", "mac": "00:00:5e:00:53:02"}]
+        self.assertEqual(choose_targets(rows, {"subnets": ["192.0.2.0/24"],
+                                               "skip_macs": ["00:00:5E:00:53:02"]}),
+                         (["192.0.2.30"], []))
 
     def test_what_was_not_collected_is_not_reported_as_gone(self):
         old = self.run_folder("2026-01-01T000000Z", docker_ps="web\timage\tUp\t\tbridge\n",
