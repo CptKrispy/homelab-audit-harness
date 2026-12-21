@@ -355,7 +355,8 @@ def check_scan(folder, report):
             detail = " ".join(filter(None, (kind, info.get("product"), info.get("version"))))
             report.note("open ports", f"{address} tcp/{number}", detail,
                         f"network/{path.name}")
-            if kind in ("telnet", "ftp"):
+            # nmap calls FTP inside TLS "ftp" too, with tunnel="ssl". That one is encrypted.
+            if kind in ("telnet", "ftp") and info.get("tunnel") != "ssl":
                 report.add(f"scan/{address}-{number}", "high" if kind == "telnet" else "medium",
                            f"{address} offers {kind}, which sends passwords unencrypted",
                            [f"network/{path.name}"], [detail])

@@ -126,6 +126,18 @@ class Findings(unittest.TestCase):
         self.assertEqual(findings.analyse(folder, config).inventory["devices"]["00:00:5e:00:53:01"],
                          "192.0.2.30 tablet (Maker)")
 
+    def test_only_unencrypted_ftp_is_a_finding(self):
+        folder = self.run_folder()
+        (folder.path / "network").mkdir()
+        (folder.path / "network/nmap-192.0.2.30.xml").write_text(
+            '<nmaprun><host><ports>'
+            '<port portid="21"><state state="open"/><service name="ftp"/></port>'
+            '<port portid="990"><state state="open"/><service name="ftp" tunnel="ssl"/></port>'
+            '</ports></host></nmaprun>')
+        found = self.ids(folder)
+        self.assertIn("scan/192.0.2.30-21", found)
+        self.assertNotIn("scan/192.0.2.30-990", found)
+
     def test_a_skipped_device_is_never_a_scan_target(self):
         rows = [{"ip": "192.0.2.30", "mac": "00:00:5e:00:53:01"},
                 {"ip": "192.0.2.31", "mac": "00:00:5e:00:53:02"}]
