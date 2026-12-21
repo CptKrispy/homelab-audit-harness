@@ -1,0 +1,8 @@
+# Second line of defence only: run output and real config live outside this repo.
+runs/
+*.partial/
+inventory.toml
+denylist
+config.xml
+*.pem
+__pycache__/
