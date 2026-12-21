@@ -91,18 +91,20 @@ def collect(inventory, only=SOURCES, do_scan=False, name=None):
     if "hosts" in only:
         for host in inventory.get("linux_hosts", []):
             print(f"host: {host['name']} (a few minutes, most of it Lynis)")
-            if host["method"] == "sudo":
+            if host["method"] == "sudo" and not sources.INSTALLED.exists():
                 # Ask now, so the prompt is not mixed up with the progress line.
                 subprocess.run(["sudo", "-v"])
             attempt(run, "host", host["name"], sources.linux_host, host)
+    devices = []
+    if "tailscale" in only and "tailscale" in inventory:
+        print("tailnet")
+        devices = attempt(run, "tailscale", "tailnet", sources.tailscale,
+                          inventory["tailscale"]) or []
     arp_rows = []
     if "opnsense" in only and "opnsense" in inventory:
         print("firewall")
         arp_rows = attempt(run, "opnsense", inventory["opnsense"]["name"], sources.opnsense,
-                           inventory["opnsense"]) or []
-    if "tailscale" in only and "tailscale" in inventory:
-        print("tailnet")
-        attempt(run, "tailscale", "tailnet", sources.tailscale, inventory["tailscale"])
+                           inventory["opnsense"], sources.tailnet_names(devices)) or []
     if do_scan:
         print("network scan (slow)")
         attempt(run, "scan", "network", scan.network, arp_rows, inventory["scan"])

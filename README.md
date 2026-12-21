@@ -5,8 +5,8 @@ a Tailscale tailnet and, on request, the devices on each subnet. Each run produc
 folder of raw output and a manifest that accounts for every file in it. Judging what the
 evidence means is a separate job, done later by a person or a language model.
 
-Status: collection works against synthetic data. Comparing runs, checking them against an
-expected state, and validating reports are planned.
+Status: collection, findings and comparing runs work. Summaries of ssh-audit and testssl
+output, and validating written reports, are planned.
 
 ## How "read-only" is enforced
 
@@ -36,6 +36,15 @@ and edit it there.
 | 1 | `TIMESTAMP` | incomplete: the manifest says what failed |
 | 3 | `QUARANTINED-TIMESTAMP` | something looks like a secret; do not share it |
 | | `TIMESTAMP.partial` | interrupted |
+
+## Findings
+
+    python3 findings.py                   # newest finished run, compared with the one before
+
+Prints JSON: findings with a severity and a pointer to the evidence, what is new, what is no
+longer found, what could not be rechecked, and what changed (devices, ports, containers,
+keys, accounts). Code decides all of this. Whoever explains it, human or model, adds nothing.
+Severities are a starting point for a home network, not a standard.
 
 ## Untrusted input
 

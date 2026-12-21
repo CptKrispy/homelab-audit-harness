@@ -11,8 +11,10 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from audit.record import now, safe_name, sha256
+from audit.scan import parse_ip, parse_networks
 
 COLLECTOR = Path(__file__).resolve().parent.parent / "collectors" / "linux.sh"
+INSTALLED = Path("/usr/local/sbin/audit-collect")  # root-owned copy, allowed without a password
 MAX_FILE = 50 * 1024 * 1024
 TAILSCALE = "api.tailscale.com"
 LOG_ROWS = 9999  # newest firewall log lines per watched device; OPNsense's own maximum
@@ -49,8 +51,9 @@ def linux_host(run, host):
                 "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                 "-o", "StrictHostKeyChecking=yes", f"{host['user']}@{host['address']}"]
     elif host["method"] == "sudo":
-        # This machine. collect.py has already asked for the password; -n never prompts.
-        argv = ["sudo", "-n", "sh", str(COLLECTOR)]
+        # This machine. Without the installed copy, collect.py has already asked for the
+        # password; -n means sudo never prompts here.
+        argv = ["sudo", "-n", *([str(INSTALLED)] if INSTALLED.exists() else ["sh", str(COLLECTOR)])]
     else:
         raise ValueError(f"unknown method {host['method']!r}")
 
@@ -70,8 +73,12 @@ def linux_host(run, host):
         mine = [f for f in files if f in (f"{item}.out", f"{item}.err")
                 or (item == "lynis" and f in ("lynis.log", "lynis-report.dat"))]
         saved = [run.save(f"{folder}/{f}", data) for f in mine if (data := files.pop(f))]
-        run.add("host", name, command, int(code), saved, begin, end,
-                ok=int(code) in OK_EXITS.get(item, {0}))
+        # sshd without host keys means this machine has no SSH server: an answer as well.
+        no_server = item == "sshd-effective" and any(
+            b"no hostkeys available" in (run.folder / s["file"]).read_bytes() for s in saved)
+        entry = run.add("host", name, command, int(code), saved, begin, end,
+                        ok=no_server or int(code) in OK_EXITS.get(item, {0}))
+        entry["name"] = item
         if item == "collector-sha256":
             check_collector(run, name, saved, folder)
     if files:
@@ -134,8 +141,22 @@ def read_credentials(path):
     return values
 
 
-def opnsense(run, config):
-    """Read the firewall's state. Returns the ARP rows, which feed the scan targets."""
+def tailnet_names(devices):
+    """{LAN address: tailnet name}, from the addresses each device reports for itself."""
+    found = {}
+    for device in devices:
+        name = device.get("name", "").split(".")[0] or device.get("hostname", "")
+        for endpoint in (device.get("clientConnectivity") or {}).get("endpoints") or []:
+            address = parse_ip(endpoint.rsplit(":", 1)[0])
+            if address and address.is_private:
+                found[str(address)] = name
+    return found
+
+
+def opnsense(run, config, names):
+    """Read the firewall's state. Returns the ARP rows, which feed the scan targets.
+
+    names maps LAN addresses to tailnet names, because ARP rows often have no hostname."""
     key, secret = read_credentials(config["credentials"])
     login = base64.b64encode(f"{key}:{secret}".encode()).decode()
     headers = {"Authorization": f"Basic {login}"}
@@ -158,7 +179,7 @@ def opnsense(run, config):
     rows = json.loads(arp)["rows"] if arp else []
 
     # The log is far too busy to take whole, so ask only about the devices being watched.
-    for address in watched_addresses(rows, config):
+    for address in watched_addresses(rows, config, names):
         # The search matches substrings and log lines are comma-separated, so the commas
         # stop 192.0.2.1 from also matching 192.0.2.10.
         log = call("POST", "diagnostics/log/core/filter", f"log-{safe_name(address)}",
@@ -171,20 +192,21 @@ def opnsense(run, config):
     return rows
 
 
-def watched_addresses(arp_rows, config):
-    from audit.scan import parse_ip, parse_networks
+def watched_addresses(arp_rows, config, names):
     networks = parse_networks(config.get("watch_subnets", []))
-    names = {name.lower() for name in config.get("watch_names", [])}
+    watched = {name.lower() for name in config.get("watch_names", [])}
     found = set()
     for row in arp_rows:
         address = parse_ip(row.get("ip"))
-        short_name = str(row.get("hostname") or "").split(".")[0].lower()
-        if address and (any(address in net for net in networks) or short_name in names):
+        name = row.get("hostname") or names.get(str(address), "")
+        short_name = name.split(".")[0].lower()
+        if address and (any(address in net for net in networks) or short_name in watched):
             found.add(str(address))
     return sorted(found)
 
 
 def tailscale(run, config):
+    """Read the tailnet's policy and devices. Returns the devices."""
     client_id, secret = read_credentials(config["credentials"])
     started = now()
     try:
@@ -198,9 +220,10 @@ def tailscale(run, config):
     run.add("tailscale", "tailnet", f"POST https://{TAILSCALE}/api/v2/oauth/token", status,
             started=started, error=error, ok=status == 200)
     if status != 200:
-        return
+        return []
     headers = {"Authorization": f"Bearer {json.loads(data)['access_token']}",
                "Accept": "application/json"}
     for path, save_as in (("tailnet/-/acl", "policy"), ("tailnet/-/devices?fields=all", "devices")):
-        api_item(run, "tailscale", "tailnet", "GET", TAILSCALE, f"/api/v2/{path}", headers,
-                 f"tailscale/{save_as}.json")
+        answer = api_item(run, "tailscale", "tailnet", "GET", TAILSCALE, f"/api/v2/{path}",
+                          headers, f"tailscale/{save_as}.json")
+    return json.loads(answer)["devices"] if answer else []

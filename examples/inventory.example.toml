@@ -3,7 +3,8 @@ runs = "~/.local/share/homelab-audit/runs"
 
 [[linux_hosts]]
 name = "laptop"
-method = "sudo"        # this machine; sudo asks for your password
+method = "sudo"        # this machine; asks for your password unless the collector is
+                       # installed as /usr/local/sbin/audit-collect and allowed by sudoers
 
 [[linux_hosts]]
 name = "server"
@@ -19,7 +20,7 @@ tls_name = "firewall.example.com"
 ca_file = "~/.config/homelab-audit/firewall-cert.pem"
 credentials = "~/.config/homelab-audit/opnsense-api.txt"
 watch_subnets = ["203.0.113.0/24"]   # fetch firewall log lines for these devices
-watch_names = ["old-laptop"]
+watch_names = ["old-laptop"]         # by tailnet name
 
 [tailscale]
 credentials = "~/.config/homelab-audit/tailscale-oauth.txt"
@@ -28,3 +29,6 @@ credentials = "~/.config/homelab-audit/tailscale-oauth.txt"
 subnets = ["192.0.2.0/24", "203.0.113.0/24"]
 gentle_subnets = ["203.0.113.0/24"]  # cheap cameras: slow and light
 extra = ["192.0.2.1"]                # devices that may be missing from the ARP table
+
+[expect]
+camera_allowed = ["192.0.2.20"]      # the only addresses watched devices should contact
