@@ -46,6 +46,20 @@ longer found, what could not be rechecked, and what changed (devices, ports, con
 keys, accounts). Code decides all of this. Whoever explains it, human or model, adds nothing.
 Severities are a starting point for a home network, not a standard.
 
+**Reachability.** Listening on every interface is a setting; answering is a fact. With
+`[[reach.paths]]` in the inventory, each run opens a TCP connection to every port a host
+reported listening, over each path (home network, tailnet), and closes it without sending
+anything. Only the inventory's own hosts are tested, and only ports they reported. The
+findings then say which services answer anyone at home and which answer only over the
+tailnet. Away from home, the home test is skipped and reported as not collected, never as
+closed.
+
+**Risk register.** `~/.config/homelab-audit/accepted.toml` (see
+`examples/accepted.example.toml`) lists findings the owner chose to live with: who, why,
+when, and a review date. Accepted findings are still reported, marked as accepted. After
+the review date they count as unaccepted again. With `covers`, anything new in a finding
+breaks its acceptance. Entries without a reason or a review date are refused.
+
 ## Untrusted input
 
 Hostnames, banners and page titles are chosen by whatever is plugged in. They are stored

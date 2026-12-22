@@ -34,5 +34,15 @@ skip_macs = ["00:00:5e:00:53:02"]    # never probe these, such as an employer's 
 [devices]                            # your own names, by hardware address
 "00:00:5e:00:53:01" = "tablet"
 
+# Connection tests to a host's listening ports. Runs in the quick scan too: a plain TCP
+# connect to your own hosts only, nothing sent. "home" is what any device at home gets.
+[[reach.paths]]
+host = "server"
+name = "home Wi-Fi"
+audience = "home"                    # or "tailnet"
+address = "192.0.2.10"
+interface = "wlan0"                  # pin to this card, so it can't slip out another way
+from_subnet = "192.0.2.0/24"         # skipped, and marked not collected, when away from home
+
 [expect]
 camera_allowed = ["192.0.2.20"]      # the only addresses watched devices should contact

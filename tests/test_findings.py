@@ -138,6 +138,27 @@ class Findings(unittest.TestCase):
         self.assertIn("scan/192.0.2.30-21", found)
         self.assertNotIn("scan/192.0.2.30-990", found)
 
+    def test_connection_tests_decide_what_answers_at_home(self):
+        listening = ('tcp LISTEN 0 1 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=1))\n'
+                     'tcp LISTEN 0 1 0.0.0.0:8080 0.0.0.0:* users:(("web",pid=2,fd=1))\n')
+        folder = self.run_folder(listening=listening)
+        (folder.path / "reach").mkdir()
+        for name, audience, web in (("home", "home", "no answer"), ("vpn", "tailnet", "open")):
+            (folder.path / f"reach/server-{name}.json").write_text(json.dumps(
+                {"host": "server", "path": name, "audience": audience, "results": [
+                    {"port": 22, "program": "sshd", "result": "open"},
+                    {"port": 8080, "program": "web", "result": web}]}))
+        (folder.path / "reach/server-old.json").write_text(json.dumps(
+            {"host": "server", "path": "old", "audience": "tailnet", "results": [
+                {"port": 40001, "program": "rpc", "result": "open"},
+                {"port": 40002, "program": "rpc", "result": "refused"}]}))
+        found = self.ids(folder)
+        self.assertEqual(findings.analyse(folder, CONFIG).inventory["reachable"]
+                         ["server rpc tcp/high port over old"], "open")
+        self.assertEqual(found["server/answers-at-home"]["details"], ["sshd tcp/22"])
+        self.assertEqual(found["server/tailnet-only"]["details"], ["rpc tcp/high port", "web tcp/8080"])
+        self.assertEqual(found["server/open-services"]["severity"], "info")
+
     def test_a_skipped_device_is_never_a_scan_target(self):
         rows = [{"ip": "192.0.2.30", "mac": "00:00:5e:00:53:01"},
                 {"ip": "192.0.2.31", "mac": "00:00:5e:00:53:02"}]

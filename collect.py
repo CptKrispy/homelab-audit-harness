@@ -14,7 +14,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from audit import scan, secretscan, sources
+from audit import reach, scan, secretscan, sources
 from audit.progress import ticking
 from audit.record import Run, sha256
 
@@ -70,6 +70,14 @@ def attempt(run, source, target, action, *args):
         return None
 
 
+def reach_host(run, host, paths, addresses):
+    """Connection tests to every TCP port the host just reported listening."""
+    from findings import Folder, listeners  # the same parsing the findings use
+    ports = {port: program for _, protocol, _, port, program in listeners(Folder(run.folder), host)
+             if protocol == "tcp"}
+    reach.test_host(run, host, ports, paths, addresses)
+
+
 def known_secrets(inventory):
     """The harness's own credentials, so the secret check can look for them exactly."""
     found = []
@@ -95,6 +103,15 @@ def collect(inventory, only=SOURCES, do_scan=False, name=None):
                 # Ask now, so the prompt is not mixed up with the progress line.
                 subprocess.run(["sudo", "-v"])
             attempt(run, "host", host["name"], sources.linux_host, host)
+    paths = inventory.get("reach", {}).get("paths", [])
+    if "hosts" in only and paths:
+        print("reachability (connection tests to your own servers)")
+        vantage = run.folder / "vantage/addresses.json"
+        addresses = json.loads(vantage.read_text() or "[]") if vantage.exists() else []
+        for host in inventory.get("linux_hosts", []):
+            mine = [p for p in paths if p["host"] == host["name"]]
+            if mine:
+                attempt(run, "reach", host["name"], reach_host, host["name"], mine, addresses)
     devices = []
     if "tailscale" in only and "tailscale" in inventory:
         print("tailnet")

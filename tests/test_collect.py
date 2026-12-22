@@ -45,7 +45,8 @@ def make_tar(files, kind=tarfile.REGTYPE):
     return buffer.getvalue()
 
 
-def collector_output(listening="tcp LISTEN 192.0.2.20:22\n", collector=None):
+def collector_output(listening='tcp LISTEN 0 128 192.0.2.20:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\n',
+                     collector=None):
     collector = collector or hashlib.sha256(sources.COLLECTOR.read_bytes()).hexdigest()
     stamp = "2026-01-01T00:00:00Z"
     return make_tar({
@@ -81,6 +82,8 @@ class EndToEnd(Temp):
         out = b"{}"
         if argv[0] == "ssh" and "-i" in argv:
             out = self.collector
+        elif argv[:3] == ["ip", "-json", "address"]:  # at home, on the example's Wi-Fi
+            out = json.dumps([{"ifname": "wlan0", "addr_info": [{"local": "192.0.2.50"}]}]).encode()
         elif argv[0] == "nmap" and "-oX" in argv:
             out = NMAP.format(ip=argv[-1]).encode()
         code = 3 if argv[:2] == ["ssh-audit", "-j"] else 0
@@ -102,8 +105,14 @@ class EndToEnd(Temp):
             return 200, json.dumps({"rows": [{}], "total": 2 if "203.0" in body else 1}).encode()
         return 200, json.dumps({"rows": ARP}).encode()
 
+    def fake_connect(self, address, port, interface=None):
+        self.connects.append((address, port, interface))
+        return "open"
+
     def collect(self, **options):
+        self.connects = []
         with mock.patch("subprocess.run", self.fake_run), \
+                mock.patch("audit.reach.try_port", self.fake_connect), \
                 mock.patch("audit.sources.https", self.fake_https), mock.patch("builtins.print"):
             run, status = collect.collect(self.inventory, name="test", **options)
         return run.folder, json.loads((run.folder / "manifest.json").read_text()), status
@@ -115,6 +124,11 @@ class EndToEnd(Temp):
         on_disk = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
                    for p in folder.rglob("*") if p.is_file() and p.name != "manifest.json"}
         self.assertEqual(listed, on_disk)
+
+    def test_connection_tests_go_only_to_listed_ports_on_the_path(self):
+        folder, manifest, _ = self.collect()
+        self.assertEqual(self.connects, [("192.0.2.10", 22, "wlan0")])  # the port it listens on
+        self.assertTrue((folder / "reach/server-home_Wi-Fi.json").exists())
 
     def test_nothing_is_scanned_without_the_flag(self):
         self.collect()

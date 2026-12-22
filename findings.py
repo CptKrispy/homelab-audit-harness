@@ -15,13 +15,15 @@ import json
 import re
 import sys
 import tomllib
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
+from audit import register
 from audit.scan import parse_ip, parse_networks
 from audit.sources import tailnet_names
 
 INVENTORY = "~/.config/homelab-audit/inventory.toml"
+REGISTER = "~/.config/homelab-audit/accepted.toml"
 SEVERITIES = ("high", "medium", "low", "info")
 STALE_DAYS, OLD_LIST_DAYS = 30, 14
 # Tailscale's fixed ranges, the same for every customer. Written in pieces because the leak
@@ -29,6 +31,7 @@ STALE_DAYS, OLD_LIST_DAYS = 30, 14
 TAILNET = parse_networks([".".join(("100", "64", "0", "0")) + "/10",
                           ":".join(("fd7a", "115c", "a1e0")) + "::/48"])
 DOCKER = ipaddress.ip_network(".".join(("172", "16", "0", "0")) + "/12")
+REACH_RANK = ("open", "no answer", "refused", "error")  # most reachable first
 LEGAL_NAME = re.compile(r"[A-Za-z0-9 ._'()-]{0,63}")
 
 
@@ -115,6 +118,8 @@ def listeners(folder, host):
         published.update({port: name for port in re.findall(r":(\d+)->", ports)})
     for where, line in folder.lines(f"hosts/{host}/listening.out"):
         fields = line.split()
+        if len(fields) < 5 or ":" not in fields[4]:
+            continue  # not a socket line
         address, port = fields[4].rsplit(":", 1)
         reach = reach_of(address)
         if not reach:
@@ -142,10 +147,13 @@ def check_host(folder, host, report):
     if ufw and not ufw_on:
         report.add(f"{host}/host-firewall-off", "low", f"{host} has no active host firewall (ufw)",
                    [f"{base}/firewall-ufw.out:1"])
+    tested = check_reach(folder, host, report, ufw_on)
     if wide:
-        report.add(f"{host}/open-services", "info" if ufw_on else "medium",
+        # Once connection tests ran, they are the finding; listening alone is background.
+        report.add(f"{host}/open-services", "info" if ufw_on or tested else "medium",
                    f"{host}: {len(wide)} services listen on every network interface"
-                   + (", behind an active host firewall" if ufw_on else ", with no host firewall"),
+                   + (", behind an active host firewall" if ufw_on else ", with no host firewall")
+                   + ("; connection tests show which actually answer" if tested else ""),
                    wide.values(), wide)
 
     sshd = {line.split(" ", 1)[0]: (where, line.split(" ", 1)[-1])
@@ -214,6 +222,38 @@ def check_host(folder, host, report):
             warnings.setdefault(code, (where, text))
     for code, (where, text) in warnings.items():
         report.add(f"{host}/lynis-{code}", "low", f"{host}: Lynis warning {code}", [where], [text])
+
+
+def check_reach(folder, host, report, ufw_on):
+    """Findings from the connection tests. Returns whether a home-network test ran."""
+    home, tailnet, home_tested = {}, {}, False
+    for path in sorted(folder.path.glob("reach/*.json")):
+        name = f"reach/{path.name}"
+        record = folder.json(name, {})
+        if record.get("host") != host:
+            continue
+        home_tested |= record["audience"] == "home"
+        # Random high ports share one label, so combine them: one that answers is enough.
+        best = {}
+        for row in record["results"]:
+            shown = str(row["port"]) if row["port"] < 32768 else "high port"
+            service = f"{shorten(row['program'], 40)} tcp/{shown}"
+            if service not in best or REACH_RANK.index(row["result"]) < REACH_RANK.index(best[service]):
+                best[service] = row["result"] if row["result"] in REACH_RANK else "error"
+        for service, result in best.items():
+            report.note("reachable", f"{host} {service} over {record['path']}", result, name)
+            if result == "open":
+                (home if record["audience"] == "home" else tailnet).setdefault(service, name)
+    if home:
+        report.add(f"{host}/answers-at-home", "low" if ufw_on else "medium",
+                   f"{host}: {len(home)} services answer anyone on the home network",
+                   sorted(set(home.values())), sorted(home))
+    only_tailnet = {s: n for s, n in tailnet.items() if s not in home}
+    if home_tested and only_tailnet:
+        report.add(f"{host}/tailnet-only", "info",
+                   f"{host}: {len(only_tailnet)} services answer over Tailscale but not at home",
+                   sorted(set(only_tailnet.values())), sorted(only_tailnet))
+    return home_tested
 
 
 # --- Firewall ---------------------------------------------------------------------------
@@ -410,7 +450,7 @@ def finished_runs(root):
     return sorted(p for p in Path(root).expanduser().glob("[0-9]*Z") if p.is_dir())
 
 
-def build(folder, previous, config):
+def build(folder, previous, config, risks=((), ()), today=None):
     now_report = analyse(folder, config)
     items = folder.manifest["items"]
     result = {
@@ -435,6 +475,7 @@ def build(folder, previous, config):
         result["no_longer_found"] = checked
         result["could_not_recheck"] = [f for f in missing if f not in checked]
         result["changes"] = compare(old_report, now_report, previous, folder)
+    result["risk_register"] = register.apply(result["findings"], *risks, today or date.today())
     result["inventory"] = now_report.inventory
     return result
 
@@ -452,7 +493,8 @@ def main():
         sys.exit("no finished run to read (.partial and QUARANTINED folders are refused)")
     earlier = [r for r in runs if r.name < chosen.name]
     previous = Folder(earlier[-1]) if earlier else None
-    print(json.dumps(build(Folder(chosen), previous, config), indent=1))
+    risks = register.load(config.get("risk_register", REGISTER))
+    print(json.dumps(build(Folder(chosen), previous, config, risks), indent=1))
 
 
 if __name__ == "__main__":
