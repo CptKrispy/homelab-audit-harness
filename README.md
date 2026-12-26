@@ -54,6 +54,13 @@ findings then say which services answer anyone at home and which answer only ove
 tailnet. Away from home, the home test is skipped and reported as not collected, never as
 closed.
 
+**Unnamed devices.** Once the inventory's `[devices]` names anything, every device it
+doesn't name (and the tailnet doesn't either) becomes a question, with clues: the maker of
+its network chip (from the firewall, or nmap's offline prefix list, so a MAC never leaves
+the machine), whether its MAC is random, what it calls out to and on which ports, what it
+offers, and the name it announces over mDNS. Clues, not a verdict: any device chooses its
+own name and ports. The mDNS step asks the local network one standard question.
+
 **Risk register.** `~/.config/homelab-audit/accepted.toml` (see
 `examples/accepted.example.toml`) lists findings the owner chose to live with: who, why,
 when, and a review date. Accepted findings are still reported, marked as accepted. After

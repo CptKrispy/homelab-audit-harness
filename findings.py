@@ -18,7 +18,7 @@ import tomllib
 from datetime import date, datetime
 from pathlib import Path
 
-from audit import register
+from audit import clues, register
 from audit.scan import parse_ip, parse_networks
 from audit.sources import tailnet_names
 
@@ -357,6 +357,49 @@ def check_name(report, name, where):
                    "whatever reads it", [where], [name])
 
 
+def check_unnamed(folder, config, report):
+    """A question for the owner about each device they haven't named, with clues."""
+    assigned = {mac.lower() for mac in config.get("devices", {})}
+    tailnet = tailnet_names(folder.json("tailscale/devices.json", {}).get("devices", []))
+    makers = clues.load_makers(config.get("maker_files", clues.MAKER_FILES))
+    sessions = folder.rows("firewall/sessions.json")
+    heard = clues.announced(folder.text("vantage/mdns.txt"))
+    offered = {}
+    for key in report.inventory.get("open ports", {}):
+        address, port = key.rsplit(" tcp/", 1)
+        offered.setdefault(address, []).append(port)
+    for row in folder.rows("firewall/arp.json"):
+        mac, address = row["mac"].lower(), str(row.get("ip"))
+        if row.get("intf_description") == "WAN" or mac in assigned or tailnet.get(address):
+            continue
+        hints = []
+        maker = row.get("manufacturer") or clues.maker_of(mac, makers)
+        if maker:
+            hints.append(f"network chip made by {shorten(maker, 50)} (the chip, not always the product)")
+        elif is_random_mac(mac):
+            hints.append("random address: most likely a phone, tablet or laptop using private Wi-Fi addressing")
+        if row.get("hostname"):
+            hints.append(f"tells the firewall its name is {shorten(row['hostname'], 40)} (claimed, not proven)")
+        if address in heard:
+            names = ", ".join(sorted(shorten(n, 40) for n in heard[address]["names"]))
+            services = ", ".join(sorted(shorten(s, 30) for s in heard[address]["services"]))
+            hints.append(f"announces itself as {names} offering {services} (claimed, not proven)")
+            for name in heard[address]["names"]:
+                check_name(report, name, "vantage/mdns.txt")
+        for proto, port, where in clues.calls_out(sessions, address):
+            hint = clues.PORT_HINTS.get(port)
+            if hint:
+                verb = "broadcasts on" if where == "broadcast" else "calls out to the internet on"
+                hints.append(f"{verb} {proto}/{port}: {hint}")
+        for port in sorted(offered.get(address, []), key=int):
+            if port in clues.PORT_HINTS:
+                hints.append(f"offers tcp/{port}: {clues.PORT_HINTS[port]}")
+        report.add(f"devices/unnamed-{mac}", "low",
+                   f"{address} is a device you haven't named. Who is it?",
+                   ["firewall/arp.json"] + (["firewall/sessions.json"] if sessions else []),
+                   hints or ["no clues: it hasn't been seen calling out or announcing itself"])
+
+
 def check_tailnet(folder, report):
     where = "tailscale/devices.json"
     for number, device in enumerate(folder.json(where, {}).get("devices", [])):
@@ -415,6 +458,8 @@ def analyse(folder, config):
     check_firewall(folder, config, report)
     check_tailnet(folder, report)
     check_scan(folder, report)
+    if "devices" in config:  # only once the owner has started naming things
+        check_unnamed(folder, config, report)
     for host, collector in folder.manifest.get("collectors", {}).items():
         if not collector["match"]:
             report.add(f"{host}/collector-changed", "medium", f"The collector on {host} is not "

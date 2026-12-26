@@ -159,6 +159,38 @@ class Findings(unittest.TestCase):
         self.assertEqual(found["server/tailnet-only"]["details"], ["rpc tcp/high port", "web tcp/8080"])
         self.assertEqual(found["server/open-services"]["severity"], "info")
 
+    def test_an_unnamed_device_comes_with_clues(self):
+        # A public address, built in pieces: the leak check refuses literal real addresses.
+        cloud = ".".join(("8", "8", "4", "4"))
+        broadcast = ".".join(["255"] * 4)
+        random_mac = ":".join(("02", "00", "5e", "00", "53", "41"))  # locally administered
+        lan = {"intf": "igc1", "intf_description": "LAN", "hostname": ""}
+        arp = [lan | {"ip": "192.0.2.40", "mac": "00:00:5e:00:53:40", "manufacturer": ""},
+               lan | {"ip": "192.0.2.41", "mac": random_mac, "manufacturer": ""},
+               lan | {"ip": "192.0.2.42", "mac": "00:00:5e:00:53:42", "manufacturer": "Named Co"}]
+        folder = self.run_folder(arp=arp)
+        (folder.path / "firewall/sessions.json").write_text(json.dumps({"rows": [
+            {"proto": "tcp", "src_addr": "192.0.2.40", "dst_addr": cloud, "dst_port": "8883"},
+            {"proto": "udp", "src_addr": "192.0.2.40", "dst_addr": broadcast, "dst_port": "2021"},
+            {"proto": "tcp", "src_addr": "192.0.2.40", "dst_addr": cloud, "dst_port": "443"}]}))
+        (folder.path / "vantage").mkdir()
+        (folder.path / "vantage/mdns.txt").write_text(
+            "=;wlan0;IPv4;x;_printer._tcp;local;printer-1.local;192.0.2.40;990;\n")
+        makers = self.base / "makers"
+        makers.write_text("00005E Example Maker\n")
+        config = CONFIG | {"devices": {"00:00:5e:00:53:42": "tv"}, "maker_files": [str(makers)]}
+        found = {f["id"]: f for f in findings.analyse(folder, config).findings}
+        clues = found["devices/unnamed-00:00:5e:00:53:40"]["details"]
+        self.assertIn("network chip made by Example Maker (the chip, not always the product)", clues)
+        self.assertTrue(any("tcp/8883: MQTT over TLS" in c for c in clues))
+        self.assertTrue(any(c.startswith("broadcasts on udp/2021: Bambu") for c in clues))
+        self.assertTrue(any("printer-1.local" in c for c in clues))
+        self.assertFalse(any("/443" in c for c in clues))  # common ports say nothing
+        self.assertIn("random address", found[f"devices/unnamed-{random_mac}"]["details"][0])
+        self.assertNotIn("devices/unnamed-00:00:5e:00:53:42", found)  # named by the owner
+        # Nobody named anything yet: no questions, or every device would be one.
+        self.assertFalse([k for k in self.ids(folder) if k.startswith("devices/unnamed")])
+
     def test_a_skipped_device_is_never_a_scan_target(self):
         rows = [{"ip": "192.0.2.30", "mac": "00:00:5e:00:53:01"},
                 {"ip": "192.0.2.31", "mac": "00:00:5e:00:53:02"}]

@@ -54,6 +54,11 @@ def record_vantage(run, inventory):
         first = str(next(subnet.hosts()))
         run.command("vantage", "local", ["ip", "-json", "route", "get", first],
                     f"vantage/route-{first}.json")
+    if shutil.which("avahi-browse"):
+        # Names devices announce on the local network: one multicast question, the same one
+        # phones and laptops ask all the time. A clue for identifying devices, never proof.
+        run.command("vantage", "local", ["avahi-browse", "--all", "--terminate", "--resolve",
+                                         "--parsable"], "vantage/mdns.txt", 30)
     if shutil.which("tailscale"):
         run.command("vantage", "local", ["tailscale", "status", "--json"],
                     "vantage/tailscale-status.json")
