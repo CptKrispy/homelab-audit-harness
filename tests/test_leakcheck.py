@@ -102,6 +102,16 @@ class Hooks(unittest.TestCase):
     def test_commit_message_is_checked(self):
         self.assertNotEqual(self.commit("a.md", "fine\n", "fix scan of zanzibar"), 0)
 
+    def test_email_domains_match_whole_labels(self):
+        at = "@"
+        for safe in ("a" + at + "example.com", "a" + at + "mail.example.org",
+                     "noreply" + at + "anthropic.com"):
+            self.assertEqual(list(leakcheck.problems_in_line(safe, [])), [], safe)
+        for sneaky in ("me" + at + "evilgithub.com", "me" + at + "notexample.com",
+                       "me" + at + "example.com.evil.net"):
+            self.assertEqual(list(leakcheck.problems_in_line(sneaky, [])), ["email address"],
+                             sneaky)
+
     def test_author_email_is_checked(self):
         self.git("config", "user.email", "me" + "@" + "laptop.internal")
         self.assertNotEqual(self.commit("a.md", "fine\n"), 0)

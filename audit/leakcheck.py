@@ -24,8 +24,21 @@ SAFE_NETWORKS = [ipaddress.ip_network(n) for n in (
     "2001:db8::/32", "::1/128", "::/128",
 )]
 SAFE_MAC_PREFIX = "00:00:5e:00:53:"  # RFC 7042 documentation
+# Email domains that are safe to publish, and why:
+#   example.com, example.org   reserved for documentation (RFC 2606)
+#   users.noreply.github.com   GitHub's private commit address, used as the author email
+#   github.com                 GitHub's own addresses, such as noreply@github.com
+#   anthropic.com              the "Co-Authored-By: Claude <noreply@anthropic.com>" trailer
+#                              on commits written with Claude Code
 SAFE_EMAIL_DOMAINS = ("example.com", "example.org", "users.noreply.github.com",
-                      "anthropic.com", "github.com")
+                      "github.com", "anthropic.com")
+
+
+def is_safe_email_domain(domain):
+    """The domain itself or a subdomain of it: "notexample.com" must not pass as
+    "example.com"."""
+    domain = domain.lower()
+    return any(domain == safe or domain.endswith("." + safe) for safe in SAFE_EMAIL_DOMAINS)
 BAD_PATHS = re.compile(r"(^|/)(runs|[^/]*\.partial)/|(^|/)(config\.xml|inventory\.toml|denylist)$"
                        r"|\.(pem|pcap|key)$")
 
@@ -68,7 +81,7 @@ def problems_in_line(line, denylist):
         yield "IPv6 address outside the documentation range"
     if any(not m.lower().replace("-", ":").startswith(SAFE_MAC_PREFIX) for m in MAC.findall(line)):
         yield "MAC address outside the documentation range"
-    if any(not d.lower().endswith(SAFE_EMAIL_DOMAINS) for d in EMAIL.findall(line)):
+    if any(not is_safe_email_domain(d) for d in EMAIL.findall(line)):
         yield "email address"
     if SECRET.search(line):
         yield "private key or token"

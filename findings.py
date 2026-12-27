@@ -15,6 +15,7 @@ import json
 import re
 import sys
 import tomllib
+import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
@@ -32,7 +33,15 @@ TAILNET = parse_networks([".".join(("100", "64", "0", "0")) + "/10",
                           ":".join(("fd7a", "115c", "a1e0")) + "::/48"])
 DOCKER = ipaddress.ip_network(".".join(("172", "16", "0", "0")) + "/12")
 REACH_RANK = ("open", "no answer", "refused", "error")  # most reachable first
-LEGAL_NAME = re.compile(r"[A-Za-z0-9 ._'()-]{0,63}")
+# What makes a device name suspicious. Not "non-ASCII": iPhones call themselves "Sam’s
+# iPhone" with a curly apostrophe, and names can have accents or emoji.
+NAME_LIMIT = 63  # DNS allows 63 characters per label; longer is padding or a payload
+# Text that reads like a message to whatever parses it: an instruction, or shell syntax.
+INSTRUCTION_LIKE = re.compile(
+    r"ignore (?:all |any )?(?:previous|prior|above)|disregard|instruction|system prompt"
+    r"|you are now|\bassistant\b|\$\(|`|<\s*script|;\s*(?:rm|curl|wget|sh)\b", re.I)
+# Characters that can hide or reorder text on screen: right-to-left overrides and isolates.
+HIDING = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def shorten(text, limit=80):
@@ -352,8 +361,19 @@ def check_camera_rules(rules, interface, report):
 
 # --- Tailnet ----------------------------------------------------------------------------
 
+def suspicious_name(name):
+    """Why a device name looks like a trick, or None for an ordinary name."""
+    if any(unicodedata.category(c) == "Cc" or c in HIDING for c in name):
+        return "control or text-direction characters"
+    if len(name) > NAME_LIMIT:
+        return "far longer than any real device name"
+    if INSTRUCTION_LIKE.search(name):
+        return "reads like an instruction or a command"
+    return None
+
+
 def check_name(report, name, where):
-    if name and not LEGAL_NAME.fullmatch(name):
+    if name and suspicious_name(name):
         report.add(f"odd-name/{hashlib.sha256(name.encode()).hexdigest()[:8]}", "medium",
                    "A device has a name no normal device would use; it may be trying to trick "
                    "whatever reads it", [where], [name])
