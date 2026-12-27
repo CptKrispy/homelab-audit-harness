@@ -110,6 +110,16 @@ class Hooks(unittest.TestCase):
         (self.base / "denylist").unlink()
         self.assertNotEqual(self.commit("a.md", "fine\n"), 0)
 
+    def test_history_checks_every_commit_ever_made(self):
+        check = ["python3", "audit/leakcheck.py", "history"]
+        clean = subprocess.run(check, cwd=self.work, env=self.env, capture_output=True, text=True)
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.commit("notes.txt", "zanzibar\n", "sneak", "--no-verify")
+        self.commit("notes.txt", "fixed\n", "tidy")  # the bad version is still in history
+        found = subprocess.run(check, cwd=self.work, env=self.env, capture_output=True, text=True)
+        self.assertEqual(found.returncode, 1)
+        self.assertIn("notes.txt", found.stderr)
+
     def test_push_catches_a_commit_that_skipped_the_hook(self):
         self.assertEqual(self.commit("a.md", f"{PRIVATE_IP}\n", "skipped", "--no-verify"), 0)
         # Deleting it in a later commit is not enough: history is published as well.

@@ -1,0 +1,38 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+# Read the code, nothing more: this workflow never needs to write anything.
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests (standard library only, no network)
+        run: python -m unittest -v
+
+  leak-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the whole history, not just the newest commit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: No real addresses or emails anywhere in history
+        # The private denylist stays on the owner's machine; CI checks the generic rules.
+        run: |
+          echo "placeholder-never-matches-anything" > "$RUNNER_TEMP/denylist"
+          AUDIT_DENYLIST="$RUNNER_TEMP/denylist" python audit/leakcheck.py history

@@ -120,16 +120,24 @@ def check_push(remote, ref_lines, denylist):
         found += check_text("ref name", f"{local_ref} {remote_ref}", denylist)
         if git("cat-file", "-t", local_sha).strip() == b"tag":
             found += check_text("tag", git("cat-file", "-p", local_sha).decode(), denylist)
-        for commit in git("rev-list", local_sha, "--not", f"--remotes={remote}").decode().split():
-            text = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit).decode()
-            found += check_text(f"commit {commit[:10]}", text, denylist)
-            for entry in filter(None, git("ls-tree", "-r", "-z", commit).decode().split("\0")):
-                info, path = entry.split("\t", 1)
-                blob = info.split()[2]
-                if (blob, path) not in seen:
-                    seen.add((blob, path))
-                    found += [f"commit {commit[:10]} {p}"
-                              for p in check_blob(path, git("cat-file", "blob", blob), denylist)]
+        commits = git("rev-list", local_sha, "--not", f"--remotes={remote}").decode().split()
+        found += check_commits(commits, denylist, seen)
+    return found
+
+
+def check_commits(commits, denylist, seen=None):
+    """Every file, message and author line in these commits."""
+    found, seen = [], set() if seen is None else seen
+    for commit in commits:
+        text = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit).decode()
+        found += check_text(f"commit {commit[:10]}", text, denylist)
+        for entry in filter(None, git("ls-tree", "-r", "-z", commit).decode().split("\0")):
+            info, path = entry.split("\t", 1)
+            blob = info.split()[2]
+            if (blob, path) not in seen:
+                seen.add((blob, path))
+                found += [f"commit {commit[:10]} {p}"
+                          for p in check_blob(path, git("cat-file", "blob", blob), denylist)]
     return found
 
 
@@ -145,8 +153,11 @@ def main(argv):
         found = check_text("commit message", Path(argv[1]).read_text(), denylist)
     elif argv[:1] == ["push"] and len(argv) == 2:
         found = check_push(argv[1], sys.stdin.read().splitlines(), denylist)
+    elif argv[:1] == ["history"]:
+        # Everything ever committed, on any branch: for CI, and before going public.
+        found = check_commits(git("rev-list", "--all").decode().split(), denylist)
     else:
-        print("usage: leakcheck.py staged | message FILE | push REMOTE", file=sys.stderr)
+        print("usage: leakcheck.py staged | message FILE | push REMOTE | history", file=sys.stderr)
         return 2
     for problem in found:
         print(f"leak check: {problem}", file=sys.stderr)
