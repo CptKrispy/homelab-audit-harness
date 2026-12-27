@@ -44,6 +44,11 @@ INSTRUCTION_LIKE = re.compile(
 HIDING = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
+def counted(items, one, many):
+    """ "1 service listens", "3 services listen": finding text reads as a sentence."""
+    return f"{len(items)} {one if len(items) == 1 else many}"
+
+
 def shorten(text, limit=80):
     text = str(text or "")
     return text if len(text) <= limit else text[:limit] + "..."
@@ -163,7 +168,7 @@ def check_host(folder, host, report):
     if wide:
         # Once connection tests ran, they are the finding; listening alone is background.
         report.add(f"{host}/open-services", "info" if ufw_on or tested else "medium",
-                   f"{host}: {len(wide)} services listen on every network interface"
+                   f"{host}: {counted(wide, 'service listens', 'services listen')} on every network interface"
                    + (", behind an active host firewall" if ufw_on else ", with no host firewall")
                    + ("; connection tests show which actually answer" if tested else ""),
                    wide.values(), wide)
@@ -188,7 +193,7 @@ def check_host(folder, host, report):
     security = [(w, l) for w, l in updates if "-security" in l]
     if updates:
         report.add(f"{host}/updates", "medium" if security else "info",
-                   f"{host}: {len(updates)} updates waiting, {len(security)} marked security",
+                   f"{host}: {counted(updates, 'update', 'updates')} waiting, {len(security)} marked security",
                    [w for w, _ in security or updates], [l.split()[0] for _, l in security])
     for name in ("updates-apt-stamp", "updates-pacman-db"):
         for where, line in folder.lines(f"{base}/{name}.out")[:1]:
@@ -201,7 +206,7 @@ def check_host(folder, host, report):
 
     failed = folder.lines(f"{base}/units-failed.out")
     if failed:
-        report.add(f"{host}/failed-services", "low", f"{host}: {len(failed)} failed services",
+        report.add(f"{host}/failed-services", "low", f"{host}: {counted(failed, 'failed service', 'failed services')}",
                    [w for w, _ in failed], [l.split()[0] for _, l in failed])
     for where, line in folder.lines(f"{base}/groups-privileged.out"):
         group, _, _, members = line.split(":", 3)
@@ -258,12 +263,12 @@ def check_reach(folder, host, report, ufw_on):
                 (home if record["audience"] == "home" else tailnet).setdefault(service, name)
     if home:
         report.add(f"{host}/answers-at-home", "low" if ufw_on else "medium",
-                   f"{host}: {len(home)} services answer anyone on the home network",
+                   f"{host}: {counted(home, 'service answers', 'services answer')} anyone on the home network",
                    sorted(set(home.values())), sorted(home))
     only_tailnet = {s: n for s, n in tailnet.items() if s not in home}
     if home_tested and only_tailnet:
         report.add(f"{host}/tailnet-only", "info",
-                   f"{host}: {len(only_tailnet)} services answer over Tailscale but not at home",
+                   f"{host}: {counted(only_tailnet, 'service answers', 'services answer')} over Tailscale but not at home",
                    sorted(set(only_tailnet.values())), sorted(only_tailnet))
     return home_tested
 

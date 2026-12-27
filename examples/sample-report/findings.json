@@ -1,0 +1,181 @@
+{
+ "run": "2026-02-08T000000Z",
+ "status": "complete",
+ "network_scan": false,
+ "compared_with": "2026-02-01T000000Z",
+ "not_collected": [],
+ "cut_off_logs": [],
+ "altered_since_collection": [],
+ "not_analysed": [],
+ "findings": [
+  {
+   "id": "server/answers-at-home",
+   "severity": "medium",
+   "what": "server: 2 services answer anyone on the home network",
+   "details": [
+    "media-server tcp/8096",
+    "sshd tcp/22"
+   ],
+   "evidence": [
+    "reach/server-home_Wi-Fi.json"
+   ],
+   "new": true
+  },
+  {
+   "id": "server/ssh-passwords",
+   "severity": "medium",
+   "what": "server accepts passwords over SSH",
+   "details": [],
+   "evidence": [
+    "hosts/server/sshd-effective.out:1"
+   ],
+   "new": false,
+   "accepted": {
+    "why": "Emergency access from a phone; failed logins raise an alert.",
+    "by": "owner",
+    "accepted": "2026-01-15",
+    "review": "2026-07-15"
+   }
+  },
+  {
+   "id": "server/updates",
+   "severity": "medium",
+   "what": "server: 2 updates waiting, 1 marked security",
+   "details": [
+    "openssl/stable-security"
+   ],
+   "evidence": [
+    "hosts/server/updates-apt.out:2"
+   ],
+   "new": false
+  },
+  {
+   "id": "tailnet/stale-nOLDbox0001",
+   "severity": "medium",
+   "what": "old-laptop (linux, id nOLDbo) has been offline 69 days but can still join the tailnet with its owner's full access",
+   "details": [],
+   "evidence": [
+    "tailscale/devices.json devices[0]"
+   ],
+   "new": false
+  },
+  {
+   "id": "devices/unnamed-00:00:5e:00:53:40",
+   "severity": "low",
+   "what": "192.0.2.40 is a device you haven't named. Who is it?",
+   "details": [
+    "network chip made by Example Chips (the chip, not always the product)",
+    "calls out to the internet on tcp/8883: MQTT over TLS: a smart device checking in with its cloud",
+    "broadcasts on udp/2021: Bambu Lab printer discovery"
+   ],
+   "evidence": [
+    "firewall/arp.json",
+    "firewall/sessions.json"
+   ],
+   "new": true
+  },
+  {
+   "id": "server/host-firewall-off",
+   "severity": "low",
+   "what": "server has no active host firewall (ufw)",
+   "details": [],
+   "evidence": [
+    "hosts/server/firewall-ufw.out:1"
+   ],
+   "new": false
+  },
+  {
+   "id": "cameras/blocked",
+   "severity": "info",
+   "what": "Firewall rules block cameras from everything not allowed above; 3 packets blocked since the rules loaded",
+   "details": [
+    "@9 block drop in log quick on igc3 inet from (igc3:network:1) to any label \"x\""
+   ],
+   "evidence": [
+    "firewall/rules.json"
+   ],
+   "new": false
+  },
+  {
+   "id": "server/open-services",
+   "severity": "info",
+   "what": "server: 3 services listen on every network interface, with no host firewall; connection tests show which actually answer",
+   "details": [
+    "sshd tcp/22",
+    "media-server tcp/8096",
+    "admin-panel tcp/9090"
+   ],
+   "evidence": [
+    "hosts/server/listening.out:1",
+    "hosts/server/listening.out:2",
+    "hosts/server/listening.out:3"
+   ],
+   "new": false
+  },
+  {
+   "id": "server/tailnet-only",
+   "severity": "info",
+   "what": "server: 1 service answers over Tailscale but not at home",
+   "details": [
+    "admin-panel tcp/9090"
+   ],
+   "evidence": [
+    "reach/server-tailnet.json"
+   ],
+   "new": true
+  }
+ ],
+ "no_longer_found": [
+  {
+   "id": "server/failed-services",
+   "severity": "low",
+   "what": "server: 1 failed service",
+   "details": [
+    "backup.service"
+   ],
+   "evidence": [
+    "hosts/server/units-failed.out:1"
+   ]
+  }
+ ],
+ "could_not_recheck": [],
+ "changes": {
+  "devices": {
+   "added": {
+    "00:00:5e:00:53:40": "192.0.2.40  (Example Chips)"
+   }
+  }
+ },
+ "risk_register": {
+  "accepted": [
+   "server/ssh-passwords"
+  ],
+  "review_due": [],
+  "outgrown": [],
+  "not_found": [],
+  "problems": []
+ },
+ "inventory": {
+  "listening": {
+   "server tcp/22 sshd": "every interface",
+   "server tcp/8096 media-server": "every interface",
+   "server tcp/9090 admin-panel": "every interface"
+  },
+  "reachable": {
+   "server sshd tcp/22 over home Wi-Fi": "open",
+   "server media-server tcp/8096 over home Wi-Fi": "open",
+   "server admin-panel tcp/9090 over home Wi-Fi": "no answer",
+   "server sshd tcp/22 over tailnet": "open",
+   "server media-server tcp/8096 over tailnet": "open",
+   "server admin-panel tcp/9090 over tailnet": "open"
+  },
+  "devices": {
+   "00:00:5E:00:53:05": "203.0.113.5 camera-front (Cam)",
+   "00:00:5e:00:53:10": "192.0.2.10 laptop (Example Laptops)",
+   "00:00:5e:00:53:40": "192.0.2.40  (Example Chips)"
+  },
+  "tailnet": {
+   "nOLDbox0001": "old-laptop (linux, id nOLDbo) untagged"
+  }
+ }
+}

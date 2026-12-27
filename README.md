@@ -32,6 +32,15 @@ what's actually reachable, from where, what's new on the network, and what chang
   email address, and any word on your private denylist. A history check over every commit is
   the real gate before anything goes public.
 
+## More
+
+- [`examples/sample-report/`](examples/sample-report/): what a run's findings look like, with
+  a plain-English report written from them. Synthetic data.
+- [`docs/accepted-risks.md`](docs/accepted-risks.md): the threat model, and the risks this
+  tool knowingly accepts.
+- [`docs/control-mapping.md`](docs/control-mapping.md): each finding mapped to CIS Controls v8
+  and NIST CSF 2.0.
+
 ## Requirements
 
 - Python 3.11 or newer. Standard library only, nothing to install with pip.
