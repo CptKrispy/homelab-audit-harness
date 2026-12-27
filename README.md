@@ -38,6 +38,7 @@ what's actually reachable, from where, what's new on the network, and what chang
   a plain-English report written from them. Synthetic data.
 - [`docs/accepted-risks.md`](docs/accepted-risks.md): the threat model, and the risks this
   tool knowingly accepts.
+- [`SECURITY.md`](SECURITY.md): how to report a problem, and what's in scope.
 - [`docs/control-mapping.md`](docs/control-mapping.md): each finding mapped to CIS Controls v8
   and NIST CSF 2.0.
 
@@ -126,7 +127,7 @@ the firewall's certificate (`ca_file`).
   shell, no port forwarding, no other commands, from one address only. Sudo allows that
   script with no arguments. The script does run as root, so the guarantee rests on reading
   it: it is short, and it only reads. Its hash is compared with the repo's copy every run.
-- **OPNsense:** viewing privileges plus "Deny config write". Read from the OPNsense 26.7.11
+- **OPNsense:** viewing privileges plus "Deny config write". Read from the OPNsense 26.7
   source, the five privileges allow only reads, with one exception: the firewall log's
   `clear` action, which checks "Deny config write" first and is refused. Other actions
   (flushing ARP, killing states, editing aliases) aren't covered by these privileges.

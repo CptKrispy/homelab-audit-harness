@@ -18,7 +18,7 @@ LISTEN = ('tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\n'
           'tcp LISTEN 0 128 0.0.0.0:9090 0.0.0.0:* users:(("admin-panel",pid=3,fd=3))\n')
 LAN = {"intf": "igc1", "intf_description": "LAN", "hostname": ""}
 laptop = LAN | {"ip": "192.0.2.10", "mac": "00:00:5e:00:53:10", "manufacturer": "Example Laptops"}
-printer = LAN | {"ip": "192.0.2.40", "mac": "00:00:5e:00:53:40", "manufacturer": "Example Chips"}
+plug = LAN | {"ip": "192.0.2.40", "mac": "00:00:5e:00:53:40", "manufacturer": "Example Chips"}
 old_box = {"nodeId": "nOLDbox0001", "name": "old-laptop.example-tailnet.ts.net", "os": "linux",
            "connectedToControl": False, "lastSeen": "2025-12-01T00:00:00Z"}
 common = dict(listening=LISTEN, sshd_effective="passwordauthentication yes\n", firewall_ufw="Status: inactive\n",
@@ -38,13 +38,11 @@ def stamp(folder, started):
 old = case.run_folder("2026-02-01T000000Z", rules=(CAMERA_BLOCK,), arp=[laptop], devices=[old_box],
                       units_failed="backup.service loaded failed failed Nightly backup\n", **common)
 old = stamp(old, "2026-02-01T00:00:00Z")
-new = case.run_folder("2026-02-08T000000Z", rules=(CAMERA_BLOCK,), arp=[laptop, printer],
+new = case.run_folder("2026-02-08T000000Z", rules=(CAMERA_BLOCK,), arp=[laptop, plug],
                       devices=[old_box], units_failed="", **common)
 cloud = ".".join(("8", "8", "4", "4"))      # a public address, built in pieces for the leak check
-broadcast = ".".join(["255"] * 4)
 (new.path / "firewall/sessions.json").write_text(json.dumps({"rows": [
-    {"proto": "tcp", "src_addr": "192.0.2.40", "dst_addr": cloud, "dst_port": "8883"},
-    {"proto": "udp", "src_addr": "192.0.2.40", "dst_addr": broadcast, "dst_port": "2021"}]}))
+    {"proto": "tcp", "src_addr": "192.0.2.40", "dst_addr": cloud, "dst_port": "8883"}]}))
 (new.path / "reach").mkdir()
 for path, audience, admin in (("home Wi-Fi", "home", "no answer"), ("tailnet", "tailnet", "open")):
     (new.path / f"reach/server-{path.replace(' ', '_')}.json").write_text(json.dumps(

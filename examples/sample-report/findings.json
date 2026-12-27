@@ -65,8 +65,7 @@
    "what": "192.0.2.40 is a device you haven't named. Who is it?",
    "details": [
     "network chip made by Example Chips (the chip, not always the product)",
-    "calls out to the internet on tcp/8883: MQTT over TLS: a smart device checking in with its cloud",
-    "broadcasts on udp/2021: Bambu Lab printer discovery"
+    "calls out to the internet on tcp/8883: MQTT over TLS: a smart device checking in with its cloud"
    ],
    "evidence": [
     "firewall/arp.json",

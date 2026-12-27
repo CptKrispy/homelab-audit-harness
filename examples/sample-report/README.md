@@ -14,9 +14,9 @@ answer anyone at home.**
 - **Fixed:** the nightly backup service had failed last week; this week the failed-services
   check ran and found nothing.
 - **New device:** `192.0.2.40` joined the network. Its clues: a network chip by "Example
-  Chips", it checks in with a cloud service on port 8883, and it broadcasts on port 2021,
-  which Bambu Lab printers use for discovery. *Best guess: a 3D printer.* Who is it? Name it in
-  the inventory and it stops being a question.
+  Chips", and it checks in with a cloud service on port 8883 (MQTT over TLS). *Best guess: a
+  smart device, such as a plug or a thermostat.* Who is it? Name it in the inventory and it
+  stops being a question.
 
 **What needs attention**
 1. **Two services answer anyone on the home network:** SSH (port 22) and the media server

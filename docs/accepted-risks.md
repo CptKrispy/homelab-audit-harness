@@ -36,7 +36,7 @@ lines), someone with the harness machine, or a mistake in this code.
 
 - **Risk:** the API key's five viewing privileges include one action, clearing the firewall
   log, which "Deny config write" refuses. This rests on OPNsense's own permission code, read
-  at version 26.7.11. A future version could change what a privilege allows.
+  at version 26.7. A future version could change what a privilege allows.
 - **Likelihood:** low. **Impact:** medium (an action on the firewall without config change).
 - **Mitigation:** the minimum privileges, plus "Deny config write"; the config export is never
   requested; the certificate is pinned. Re-read the permission lists after major upgrades.
@@ -50,8 +50,9 @@ lines), someone with the harness machine, or a mistake in this code.
   can read them can read what the harness reads.
 - **Likelihood:** medium. **Impact:** medium (read access to the network's details).
 - **Mitigation:** files are mode 0600 outside the repo; every credential is read-only; the SSH
-  key works from one address only and runs one command. Full-disk encryption on that machine
-  is assumed.
+  key works from one address only and runs one command. The machine it was built and run on
+  uses full-disk encryption (LUKS2), with swap in RAM only, so the credentials can't be read
+  from it while it's powered off. Anyone else running it should check the same of theirs.
 - **Owner:** Cptkrispy. **Accepted:** 2026-12-26. **Review:** 2027-06-26.
 
 ## R5. Run output is sensitive and unencrypted
@@ -61,7 +62,7 @@ lines), someone with the harness machine, or a mistake in this code.
 - **Likelihood:** low. **Impact:** medium.
 - **Mitigation:** run folders are mode 0700 and live outside the repo; a secret scan
   quarantines any run that looks like it holds a credential; the leak check keeps run data
-  out of git. Backups of the folder should be encrypted.
+  out of git. Backups of the folder go through restic, which encrypts everything it stores.
 - **Owner:** Cptkrispy. **Accepted:** 2026-12-26. **Review:** 2027-06-26.
 
 ## R6. Scan output is untrusted input
