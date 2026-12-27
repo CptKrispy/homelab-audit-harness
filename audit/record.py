@@ -8,6 +8,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from audit import secretscan
+
 
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -80,12 +82,17 @@ class Run:
         self.add(source, target, shlex.join(argv), code, files, started, error=error)
         return out
 
-    def finish(self, secret_hits):
+    def finish(self, secret_hits, known_secrets=()):
         """Write the manifest and rename the folder according to the result."""
         failed = [i["id"] for i in self.manifest["items"] if not i["ok"]]
+        self.manifest.update(ended=now(), failed_items=failed)
+        # The manifest itself holds error text from commands and APIs (an ssh error, an API
+        # message), so check it as well, before it is written.
+        draft = json.dumps(self.manifest, indent=2).encode()
+        secret_hits = secret_hits + [{"file": "manifest.json", "line": line, "rule": rule}
+                                     for line, rule in secretscan.scan_bytes(draft, known_secrets)]
         status = "quarantined" if secret_hits else "incomplete" if failed else "complete"
-        self.manifest.update(ended=now(), status=status, failed_items=failed,
-                             secret_check=secret_hits)
+        self.manifest.update(status=status, secret_check=secret_hits)
         self.save("manifest.json", (json.dumps(self.manifest, indent=2) + "\n").encode())
         final = self.root / (f"QUARANTINED-{self.name}" if secret_hits else self.name)
         self.folder.rename(final)

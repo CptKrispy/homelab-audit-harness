@@ -233,6 +233,19 @@ class Pieces(Temp):
         run.command("x", "y", ["sleep", "5"], "x.txt", timeout=0.1)
         self.assertEqual(run.finish([]), "incomplete")
 
+    def test_a_secret_in_an_error_message_quarantines_the_run(self):
+        # Error text lives only in the manifest, which is written after the folder scan.
+        run = Run(self.base / "runs")
+        run.add("opnsense", "firewall", "GET /api/x", 1, ok=False,
+                error="server said: api_key=abcdef123456ghijkl")
+        self.assertEqual(run.finish([]), "quarantined")
+        manifest = json.loads((run.folder / "manifest.json").read_text())
+        self.assertEqual([h["file"] for h in manifest["secret_check"]], ["manifest.json"])
+        self.assertTrue(run.folder.name.startswith("QUARANTINED-"))
+        own = Run(self.base / "runs2")
+        own.add("ssh", "server", "ssh", 255, ok=False, error="denied for plainvalue-123")
+        self.assertEqual(own.finish([], [b"plainvalue-123"]), "quarantined")
+
     def test_secret_rules(self):
         hash_line = "root:" + "$y$" + "j9T$abcdefghijklmnop:19000"
         for text in (hash_line, FAKE_TOKEN, "https://bob:hunter2@example.com/",

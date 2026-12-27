@@ -131,7 +131,7 @@ def collect(inventory, only=SOURCES, do_scan=False, name=None):
         print("network scan (slow)")
         attempt(run, "scan", "network", scan.network, arp_rows, inventory["scan"])
 
-    status = run.finish(secretscan.scan_folder(run.folder, secrets))
+    status = run.finish(secretscan.scan_folder(run.folder, secrets), secrets)
     return run, status
 
 

@@ -15,8 +15,8 @@ what's actually reachable, from where, what's new on the network, and what chang
 ## What makes it different
 
 - **Read-only by construction, not by promise.** Remote hosts get a key that can run one
-  reviewed script and nothing else; the firewall account can't write its config; Tailscale
-  access is read scopes only. Details below.
+  reviewed script and nothing else; the firewall account has viewing privileges with config
+  writes denied; Tailscale access is read scopes only. Details below.
 - **Every result can be traced.** Each command, its exit code, timing and the hash of every
   file it produced is in the run's manifest. A file changed after collection is reported.
 - **Built to be explained by an AI safely.** Findings are decided by code. Everything a run
@@ -105,7 +105,11 @@ the firewall's certificate (`ca_file`).
   shell, no port forwarding, no other commands, from one address only. Sudo allows that
   script with no arguments. The script does run as root, so the guarantee rests on reading
   it: it is short, and it only reads. Its hash is compared with the repo's copy every run.
-- **OPNsense:** viewing privileges plus "Deny config write".
+- **OPNsense:** viewing privileges plus "Deny config write". Read from the OPNsense 26.7.11
+  source, the five privileges allow only reads, with one exception: the firewall log's
+  `clear` action, which checks "Deny config write" first and is refused. Other actions
+  (flushing ARP, killing states, editing aliases) aren't covered by these privileges.
+  Re-check after major OPNsense upgrades: privilege lists can change.
 - **Tailscale:** read scopes only.
 - **Network scanning** happens only with `--scan`, without root (TCP connect scans), against
   devices the firewall already knows and only inside the configured subnets. Fragile
