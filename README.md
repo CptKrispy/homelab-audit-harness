@@ -39,7 +39,7 @@ what's actually reachable, from where, what's new on the network, and what chang
 - [`docs/accepted-risks.md`](docs/accepted-risks.md): the threat model, and the risks this
   tool knowingly accepts.
 - [`SECURITY.md`](SECURITY.md): how to report a problem, and what's in scope.
-- [`docs/control-mapping.md`](docs/control-mapping.md): each finding mapped to CIS Controls v8
+- [`docs/control-mapping.md`](docs/control-mapping.md): each finding mapped to CIS Controls v8.1
   and NIST CSF 2.0.
 
 ## Requirements
