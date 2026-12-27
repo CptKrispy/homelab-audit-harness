@@ -33,6 +33,8 @@ jobs:
           python-version: "3.13"
       - name: No real addresses or emails anywhere in history
         # The private denylist stays on the owner's machine; CI checks the generic rules.
+        # The checker needs one entry, so it gets a random word that can't be in any file
+        # (a fixed word would match itself, here).
         run: |
-          echo "placeholder-never-matches-anything" > "$RUNNER_TEMP/denylist"
+          python -c "import secrets; print('unused-' + secrets.token_hex(16))" > "$RUNNER_TEMP/denylist"
           AUDIT_DENYLIST="$RUNNER_TEMP/denylist" python audit/leakcheck.py history
