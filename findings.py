@@ -133,12 +133,14 @@ def listeners(folder, host):
 
 def check_host(folder, host, report):
     base = f"hosts/{host}"
-    wide = {}
+    wide, reaches = {}, {}
     for where, protocol, reach, port, program in listeners(folder, host):
         # High ports are often picked at random on each boot; do not report those as changes.
         shown = str(port) if port < 32768 else "high port"
-        report.note("listening", f"{host} {protocol}/{shown} {program}", reach,
-                    f"{base}/listening.out")
+        # One service can listen on several addresses: keep them all, in a stable order.
+        key = f"{host} {protocol}/{shown} {program}"
+        reaches.setdefault(key, set()).add(reach)
+        report.note("listening", key, ", ".join(sorted(reaches[key])), f"{base}/listening.out")
         if reach == "every interface" and protocol == "tcp":
             wide.setdefault(f"{program} {protocol}/{shown}", where)
 

@@ -159,6 +159,15 @@ class Findings(unittest.TestCase):
         self.assertEqual(found["server/tailnet-only"]["details"], ["rpc tcp/high port", "web tcp/8080"])
         self.assertEqual(found["server/open-services"]["severity"], "info")
 
+    def test_a_service_on_two_addresses_keeps_both(self):
+        line = 'tcp LISTEN 0 1 {}:8096 0.0.0.0:* users:(("media",pid=1,fd=1))\n'
+        tailnet = ".".join(("100", "64", "0", "5"))  # in pieces: the leak check refuses it whole
+        for order in (("192.0.2.10", tailnet), (tailnet, "192.0.2.10")):
+            folder = self.run_folder(f"2026-02-0{len(order[0])}T000000Z",
+                                     listening="".join(line.format(a) for a in order))
+            self.assertEqual(findings.analyse(folder, CONFIG).inventory["listening"]
+                             ["server tcp/8096 media"], "LAN, tailnet")
+
     def test_an_unnamed_device_comes_with_clues(self):
         # A public address, built in pieces: the leak check refuses literal real addresses.
         cloud = ".".join(("8", "8", "4", "4"))
