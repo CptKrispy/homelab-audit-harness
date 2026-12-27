@@ -92,6 +92,7 @@ class Report:
         self.seen_in = {}  # (section, key) -> the file it came from
         self.names = {}  # MAC -> name, to recognise a phone that changed its MAC
         self.inventory = {}  # section -> {stable key: description}, compared between runs
+        self.not_analysed = []  # checks that crashed: their absence of findings means nothing
 
     def add(self, key, severity, what, evidence, details=()):
         assert severity in SEVERITIES
@@ -473,15 +474,26 @@ def run_time(folder):
     return datetime.fromisoformat(folder.manifest["started"]).replace(tzinfo=None)
 
 
+def guarded(report, label, evidence, check, *args):
+    """Run one check. If it crashes, say so and carry on: its findings are "not analysed",
+    and older findings from the same evidence count as could-not-recheck, never fixed."""
+    try:
+        check(*args)
+    except Exception as problem:  # any bug in one check, on any odd input
+        report.not_analysed.append({"check": label, "evidence": evidence,
+                                    "error": shorten(f"{type(problem).__name__}: {problem}", 200)})
+
+
 def analyse(folder, config):
     report = Report()
     for host in sorted(p.name for p in folder.path.glob("hosts/*") if p.is_dir()):
-        check_host(folder, host, report)
-    check_firewall(folder, config, report)
-    check_tailnet(folder, report)
-    check_scan(folder, report)
+        guarded(report, f"host {host}", [f"hosts/{host}/", f"reach/{host}-"],
+                check_host, folder, host, report)
+    guarded(report, "firewall", ["firewall/"], check_firewall, folder, config, report)
+    guarded(report, "tailnet", ["tailscale/"], check_tailnet, folder, report)
+    guarded(report, "network scan", ["network/"], check_scan, folder, report)
     if "devices" in config:  # only once the owner has started naming things
-        check_unnamed(folder, config, report)
+        guarded(report, "unnamed devices", ["firewall/"], check_unnamed, folder, config, report)
     for host, collector in folder.manifest.get("collectors", {}).items():
         if not collector["match"]:
             report.add(f"{host}/collector-changed", "medium", f"The collector on {host} is not "
@@ -528,6 +540,7 @@ def build(folder, previous, config, risks=((), ()), today=None):
                           for i in items if not i["ok"]],
         "cut_off_logs": [i["files"][0]["file"] for i in items if i.get("truncated")],
         "altered_since_collection": folder.altered_files(),
+        "not_analysed": now_report.not_analysed,
         "findings": now_report.findings}
     if previous:
         old_report = analyse(previous, config)
@@ -537,8 +550,10 @@ def build(folder, previous, config, risks=((), ()), today=None):
         new_ids = {f["id"] for f in result["findings"]}
         missing = [f for f in old_report.findings if f["id"] not in new_ids]
         # Fixed, or just not looked at this time? Only the first may be called fixed.
+        broken = [p for item in now_report.not_analysed for p in item["evidence"]]
         checked = [f for f in missing
-                   if folder.collected(re.split(r"[: ]", f["evidence"][0])[0])]
+                   if folder.collected(re.split(r"[: ]", f["evidence"][0])[0])
+                   and not f["evidence"][0].startswith(tuple(broken))]
         result["no_longer_found"] = checked
         result["could_not_recheck"] = [f for f in missing if f not in checked]
         result["changes"] = compare(old_report, now_report, previous, folder)

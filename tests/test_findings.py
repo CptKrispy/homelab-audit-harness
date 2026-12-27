@@ -114,6 +114,18 @@ class Findings(unittest.TestCase):
                              ("tv$(reboot)", "instruction"), ("cam; curl x", "instruction")):
             self.assertIn(reason, findings.suspicious_name(name), name)
 
+    def test_a_crashing_check_is_not_analysed_never_clean(self):
+        broken = "broken.service loaded failed failed x\n"
+        old = self.run_folder("2026-01-01T000000Z", units_failed=broken)
+        # A package-list stamp with no date in it used to crash the whole report. The
+        # failed-services check comes after that point, so this run never reaches it.
+        new = self.run_folder(units_failed=broken, updates_apt_stamp="no date here\n")
+        result = findings.build(new, old, CONFIG)
+        self.assertEqual([i["check"] for i in result["not_analysed"]], ["host server"])
+        self.assertIn("cameras/blocked", [f["id"] for f in result["findings"]])  # others still ran
+        self.assertNotIn("server/failed-services", [f["id"] for f in result["no_longer_found"]])
+        self.assertIn("server/failed-services", [f["id"] for f in result["could_not_recheck"]])
+
     def test_changes_between_runs(self):
         phone = {"intf": "igc1", "intf_description": "LAN", "hostname": "phone", "manufacturer": ""}
         old = self.run_folder("2026-01-01T000000Z", sshd_effective="passwordauthentication yes\n",

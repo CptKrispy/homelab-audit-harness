@@ -14,9 +14,11 @@ what's actually reachable, from where, what's new on the network, and what chang
 
 ## What makes it different
 
-- **Read-only by construction, not by promise.** Remote hosts get a key that can run one
-  reviewed script and nothing else; the firewall account has viewing privileges with config
-  writes denied; Tailscale access is read scopes only. Details below.
+- **Read-only by construction, as far as it can be.** Remote hosts get a key that can run
+  one script and nothing else. That script runs as root, so for hosts the guarantee rests on
+  reviewing it: it's short and only reads. Elsewhere the limits are structural: the firewall
+  account has viewing privileges with config writes denied, and Tailscale access is read
+  scopes only. Details below.
 - **Every result can be traced.** Each command, its exit code, timing and the hash of every
   file it produced is in the run's manifest. A file changed after collection is reported.
 - **Built to be explained by an AI safely.** Findings are decided by code. Everything a run
@@ -26,8 +28,9 @@ what's actually reachable, from where, what's new on the network, and what chang
   reachability test run from the wrong network is refused, not trusted.
 - **Decisions are recorded.** A risk register holds the findings you've accepted, with a
   reason and a review date.
-- **Real data stays out of the repo.** Git hooks refuse any real IP, MAC or email address,
-  and any name on your private denylist, in files, messages and history.
+- **Real data is kept out of the repo.** Git hooks help: they refuse any real IP, MAC or
+  email address, and any word on your private denylist. A history check over every commit is
+  the real gate before anything goes public.
 
 ## Requirements
 
@@ -50,19 +53,28 @@ committed: your hostnames, family names, domain. Without one, every commit is re
 
     cp examples/inventory.example.toml ~/.config/homelab-audit/inventory.toml
 
-**3. Linux hosts you reach over SSH.** Make a key for the harness, copy the repo to the host,
-read `collectors/linux.sh` and `deploy/remote-host/install.sh`, then run the installer there
-with the public key and the one address the harness connects from:
+**3. Linux hosts you reach over SSH.** On the machine that runs the harness, make a key for
+it and copy the public half to the host. Then, on the host, get the repo (clone it, or copy
+your reviewed clone over so you install exactly what you read), read `collectors/linux.sh`
+and `deploy/remote-host/install.sh`, and run the installer with the public key and the one
+address the harness connects from:
 
+    # on the harness machine
+    mkdir -p ~/.config/homelab-audit/ssh
     ssh-keygen -t ed25519 -N "" -f ~/.config/homelab-audit/ssh/auditor_ed25519
-    sudo sh deploy/remote-host/install.sh auditor_ed25519.pub 192.0.2.50
+    scp ~/.config/homelab-audit/ssh/auditor_ed25519.pub 192.0.2.20:
+    scp -r homelab-audit-harness 192.0.2.20:
+
+    # on the host
+    cd homelab-audit-harness
+    sudo sh deploy/remote-host/install.sh ~/auditor_ed25519.pub 192.0.2.50
 
 It creates a passwordless `auditor` account whose key is locked to that address and forced
 to run `sudo -n /usr/local/sbin/audit-collect`, and a sudoers rule allowing exactly that
 program with no arguments. Undo with `deploy/remote-host/uninstall.sh`.
 
-**4. The machine that runs the harness** can collect from itself. Without step 4 it asks
-for your password each run; with it, it runs the installed copy without one:
+**4. The machine that runs the harness** can collect from itself. Without this installer it
+asks for your password on every run; with it, it runs the installed copy without one:
 
     sudo sh deploy/local-host/install.sh
 
@@ -139,6 +151,15 @@ the machine), whether its MAC is random, what it calls out to and on which ports
 offers, and the name it announces over mDNS. Clues, not a verdict: any device chooses its
 own name and ports.
 
+**Firewall rules are read as text.** The camera checks parse the loaded pf rules with
+patterns written against OPNsense 26.7. If a future version words its rules differently,
+the parse fails in the safe direction: no block rule is found, so you get a high "no-block"
+finding to investigate, never a false all-clear.
+
+**A check that crashes** on odd input is reported under `not_analysed`. Its findings are
+missing for that run, and older findings from the same evidence count as "could not
+recheck", never as fixed.
+
 **Risk register.** `~/.config/homelab-audit/accepted.toml` (see
 `examples/accepted.example.toml`) lists findings you chose to live with: who, why, when, and
 a review date. Accepted findings are still reported, marked as accepted. After the review
@@ -169,10 +190,14 @@ parse as an IP before it can become a command argument.
 ## Keeping real data out of the repo
 
 Run output, inventory and credentials live outside the repo (`~/.config/homelab-audit/` and
-`~/.local/share/homelab-audit/`). As a backstop, the git hooks refuse any IP, MAC or email
-address not reserved for documentation, and any denylist word, in staged files, commit
-messages, author details and, before a push, every commit about to be published. Test
-fixtures use documentation addresses only (RFC 5737, RFC 7042). To check all of history:
+`~/.local/share/homelab-audit/`). Test fixtures use documentation addresses only (RFC 5737,
+RFC 7042).
+
+The git hooks help catch mistakes: they refuse any IP, MAC or email address not reserved for
+documentation, and any denylist word, in staged files, commit messages, author details and,
+before a push, every commit about to be published. But hooks are opt-in
+(`core.hooksPath`) and `git commit --no-verify` skips them. **The real gate is the history
+check**, run by hand before going public and by CI on every push:
 
     python3 audit/leakcheck.py history
 
@@ -181,6 +206,14 @@ fixtures use documentation addresses only (RFC 5737, RFC 7042). To check all of 
     python3 -m unittest
 
 CI runs them on Python 3.11 to 3.13, plus the history leak check.
+
+## How this was built
+
+Built with Claude Code, Anthropic's coding assistant, which wrote most of the code and
+tests. Cptkrispy set the scope and the design principles (read-only access, code decides
+findings, nothing real in the repo), made the risk decisions, reviewed the code, and tested
+it against a real home network. A second review with a separate Claude model shaped the
+fixes before publishing.
 
 ## License
 

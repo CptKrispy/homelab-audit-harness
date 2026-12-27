@@ -59,10 +59,10 @@ def network(run, arp_rows, config):
     run.manifest["scan_targets"] = {"normal": normal, "gentle": gentle}
     services = {"ssh": [], "tls": []}
     # One nmap per device, so one that hangs or drops off costs only its own result.
-    for addresses, options, limit in (
-            (normal, ["-T3", "--host-timeout", "10m"], 900),
+    for addresses, options, limit, test_tls in (
+            (normal, ["-T3", "--host-timeout", "10m"], 900, True),
             # Cheap cameras can crash: one slow probe at a time, and no TLS testing below.
-            (gentle, ["-T2", "--version-light", "--host-timeout", "30m"], 2100)):
+            (gentle, ["-T2", "--version-light", "--host-timeout", "30m"], 2100, False)):
         for address in addresses:
             xml = run.command("nmap", address,
                               ["nmap", "-sT", "-sV", "-Pn", "-n", *options, "-oX", "-", address],
@@ -73,7 +73,8 @@ def network(run, arp_rows, config):
                 run.manifest["items"][-1].update(ok=False, error="nmap output is not valid XML")
                 continue
             services["ssh"] += ssh
-            services["tls"] += tls if addresses is normal else []
+            if test_tls:
+                services["tls"] += tls
 
     for address, port in services["ssh"]:
         run.command("ssh-audit", address, ["ssh-audit", "-j", "-t", "10", "-p", port, address],

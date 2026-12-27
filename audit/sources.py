@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import shlex
+import socket
 import ssl
 import subprocess
 import tarfile
@@ -101,15 +102,29 @@ def check_collector(run, name, saved, folder):
 
 # --- HTTPS APIs -------------------------------------------------------------------------
 
+class PinnedAddressHTTPS(http.client.HTTPSConnection):
+    """Connect to a fixed IP address, but check the certificate against the host name.
+
+    The firewall is reached by address, because the network's own DNS (which the firewall
+    may serve) is part of what is being audited, while its certificate carries its name.
+    No proxy support: these requests never go through one.
+    """
+
+    def __init__(self, name, address, context, timeout):
+        super().__init__(name, timeout=timeout, context=context)
+        self.address, self.pinned_context = address, context
+
+    def connect(self):
+        raw = socket.create_connection((self.address, self.port), self.timeout)
+        self.sock = self.pinned_context.wrap_socket(raw, server_hostname=self.host)
+
+
 def https(method, name, path, headers, body=None, address=None, ca_file=None, timeout=60):
     """One request; returns (status, body). Redirects are never followed, so credentials
     only ever go to the server named here. ca_file pins a self-signed certificate."""
     context = ssl.create_default_context(cafile=ca_file)
-    connection = http.client.HTTPSConnection(name, timeout=timeout, context=context)
-    if address:
-        # Connect to a fixed address but still verify the certificate against the name.
-        connect = connection._create_connection
-        connection._create_connection = lambda where, *rest: connect((address, where[1]), *rest)
+    connection = (PinnedAddressHTTPS(name, address, context, timeout) if address else
+                  http.client.HTTPSConnection(name, timeout=timeout, context=context))
     try:
         connection.request(method, path, body, headers)
         response = connection.getresponse()

@@ -16,7 +16,8 @@ export PATH LC_ALL=C
 
 OUT=$(mktemp -d /tmp/audit-collect.XXXXXX) || exit 1
 # Always remove the temporary directory, however we exit.
-trap 'rm -rf "$OUT"' EXIT INT TERM
+trap 'rm -rf "$OUT"' EXIT
+trap 'exit 1' INT TERM
 INDEX="$OUT/index.tsv"
 printf 'name\texit\tstart\tend\tcommand\n' > "$INDEX"
 
